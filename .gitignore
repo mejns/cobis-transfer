@@ -1,0 +1,12 @@
+# Nie veröffentlichen (lokal bei Jonas)
+/_signatur/
+/_lokal/
+/Versand/
+/_to_delete/
+/dist/
+/release/
+/vorlage/
+*.exe
+*.tgz
+*.alt
+*.syso

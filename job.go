@@ -1,0 +1,798 @@
+package main
+
+// Ablauf einer Übertragung: Quelle scannen → Logs kopieren → WAVs reparieren/konvertieren
+// → Bericht. Jeder fertige Schritt wird sofort in state.jsonl festgehalten, damit nach
+// einem Neustart (PC aus, Karte neu eingesteckt) genau dort weitergemacht wird.
+
+import (
+	"bufio"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+type FileEntry struct {
+	Rel     string   `json:"datei"`
+	Status  string   `json:"status"` // ok | repariert | unbrauchbar | fehler
+	Flac    string   `json:"flac,omitempty"`
+	WavSize int64    `json:"wav_bytes"`
+	Bytes   int64    `json:"flac_bytes,omitempty"`
+	SHA256  string   `json:"sha256,omitempty"`
+	Repairs []string `json:"reparaturen,omitempty"`
+	Error   string   `json:"fehler,omitempty"`
+}
+
+type srcFile struct {
+	Rel  string
+	Abs  string
+	Size int64
+}
+
+// JobStatus wird ans Browserfenster geschickt.
+type JobStatus struct {
+	Phase      string   `json:"phase"` // idle|scan|convert|done|stopped|error
+	Mode       string   `json:"mode"`  // wav | flac | gemischt
+	Message    string   `json:"message"`
+	Source     string   `json:"source"`
+	SessionDir string   `json:"session_dir"`
+	TotalFiles int      `json:"total_files"`
+	DoneFiles  int      `json:"done_files"`
+	TotalBytes int64    `json:"total_bytes"`
+	DoneBytes  int64    `json:"done_bytes"`
+	FlacBytes  int64    `json:"flac_bytes"`
+	Repaired   int      `json:"repaired"`
+	Unusable   int      `json:"unusable"`
+	Errors     int      `json:"errors"`
+	Resumed    int      `json:"resumed"`
+	Current    []string `json:"current"`
+	EtaSeconds int64    `json:"eta_seconds"`
+	RateMBs    float64  `json:"rate_mbs"`
+	FirstFile  string   `json:"first_file_date"`
+	LastFile   string   `json:"last_file_date"`
+	Notes      []string `json:"notes"`
+	Transfer   bool     `json:"transfer"`
+	TrFiles    int      `json:"transfer_files"`
+	TrBytes    int64    `json:"transfer_bytes"`
+	TrTotal    int      `json:"transfer_total"`
+	TrTotalB   int64    `json:"transfer_total_bytes"`
+	Stage      string   `json:"stage"` // "" | transfer (Umwandlung fertig, Übertragung läuft)
+	TrDir      string   `json:"transfer_dir"`
+	SessionID  string   `json:"session_id"`
+	Receipt    *Receipt `json:"quittung,omitempty"`
+	// ab 0.8.6: gemeinsame Anzeige Umwandeln + Hochladen
+	FlacEst  int64   `json:"flac_est_bytes"` // geschätzte FLAC-Gesamtmenge (= alles Hochzuladende)
+	ConvRate float64 `json:"conv_rate_mbs"`  // Umwandeln, MB/s Quelldaten
+	UpRate   float64 `json:"up_rate_mbs"`    // Hochladen, MB/s
+	ConvEta  int64   `json:"conv_eta"`       // s, -1 = unbekannt
+	UpEta    int64   `json:"up_eta"`         // s, -1 = unbekannt
+	Slowest  string  `json:"engpass"`        // "umwandeln" | "hochladen" | ""
+}
+
+type Job struct {
+	mu       sync.Mutex
+	st       JobStatus
+	cancel   context.CancelFunc
+	started  time.Time
+	newBytes int64
+	current  map[string]bool
+	meta     statusMeta
+	trStart  time.Time // Beginn des Kopierens in den Übertragungsordner
+	trCopied int64     // in diesem Lauf tatsächlich kopierte Bytes
+}
+
+// statusMeta + JobStatus ergeben status.json im Sitzungsordner – daraus liest
+// der Empfänger (Ralph) Gesamtumfang und Fortschritt.
+type statusMeta struct {
+	Station     string `json:"station"`
+	StationName string `json:"station_name"`
+	Helper      string `json:"helfer,omitempty"`
+	Fingerprint string `json:"fingerabdruck"`
+	Recorder    string `json:"rekorder_praefix,omitempty"`
+}
+
+type statusFile struct {
+	statusMeta
+	Version    string `json:"version"`
+	Phase      string `json:"phase"`
+	Updated    string `json:"aktualisiert"`
+	TotalFiles int    `json:"dateien_gesamt"`
+	DoneFiles  int    `json:"dateien_fertig"`
+	TotalBytes int64  `json:"wav_bytes_gesamt"`
+	FlacBytes  int64  `json:"flac_bytes"`
+	Repaired   int    `json:"repariert"`
+	Unusable   int    `json:"unbrauchbar"`
+	FirstFile  string `json:"erste_aufnahme,omitempty"`
+	LastFile   string `json:"letzte_aufnahme,omitempty"`
+}
+
+func (j *Job) writeStatusFile() {
+	s := j.Status()
+	if s.SessionDir == "" {
+		return
+	}
+	j.mu.Lock()
+	m := j.meta
+	j.mu.Unlock()
+	writeJSON(filepath.Join(s.SessionDir, "status.json"), statusFile{
+		statusMeta: m, Version: appVersion, Phase: s.Phase, Updated: time.Now().Format(time.RFC3339),
+		TotalFiles: s.TotalFiles, DoneFiles: s.DoneFiles, TotalBytes: s.TotalBytes, FlacBytes: s.FlacBytes,
+		Repaired: s.Repaired, Unusable: s.Unusable, FirstFile: s.FirstFile, LastFile: s.LastFile,
+	})
+	if s.TrDir != "" { // Lebenszeichen für den Empfänger
+		pushStatus(s.SessionDir, s.TrDir, m.Station, s.Phase != "convert")
+	}
+}
+
+var job = &Job{st: JobStatus{Phase: "idle"}, current: map[string]bool{}}
+
+func (j *Job) Status() JobStatus {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	s := j.st
+	s.Current = nil
+	for k := range j.current {
+		s.Current = append(s.Current, k)
+	}
+	sort.Strings(s.Current)
+	s.Notes = append([]string(nil), j.st.Notes...)
+	j.estimate(&s)
+	if s.Phase == "convert" && s.Transfer && s.TotalBytes > 0 && s.DoneBytes >= s.TotalBytes {
+		s.Stage = "transfer"
+		el := time.Since(j.trStart).Seconds()
+		if !j.trStart.IsZero() && el > 5 && j.trCopied > 0 {
+			rate := float64(j.trCopied) / el
+			s.RateMBs = rate / 1e6
+			s.EtaSeconds = int64(float64(s.TrTotalB-s.TrBytes) / rate)
+		} else {
+			s.EtaSeconds = -1
+		}
+	} else if s.Phase == "convert" {
+		el := time.Since(j.started).Seconds()
+		if el > 5 && j.newBytes > 0 {
+			rate := float64(j.newBytes) / el
+			s.RateMBs = rate / 1e6
+			s.EtaSeconds = int64(float64(s.TotalBytes-s.DoneBytes) / rate)
+		} else {
+			s.EtaSeconds = -1
+		}
+	}
+	return s
+}
+
+// estimate: Gesamtmenge, Tempo und Restzeit für Umwandeln und Hochladen (j.mu gehalten).
+func (j *Job) estimate(s *JobStatus) {
+	s.ConvEta, s.UpEta = -1, -1
+	convDone := s.TotalBytes > 0 && s.DoneBytes >= s.TotalBytes
+	switch {
+	case convDone && s.TrTotalB > 0:
+		s.FlacEst = s.TrTotalB
+	case s.Mode == "flac":
+		s.FlacEst = s.TotalBytes
+	case s.DoneBytes > 0 && s.FlacBytes > 0:
+		s.FlacEst = int64(float64(s.FlacBytes) * float64(s.TotalBytes) / float64(s.DoneBytes))
+	}
+	if s.FlacEst < s.TrTotalB {
+		s.FlacEst = s.TrTotalB
+	}
+	if convDone {
+		s.ConvEta = 0
+	} else if el := time.Since(j.started).Seconds(); !j.started.IsZero() && el > 5 && j.newBytes > 0 {
+		r := float64(j.newBytes) / el
+		s.ConvRate = r / 1e6
+		s.ConvEta = int64(float64(s.TotalBytes-s.DoneBytes) / r)
+	}
+	if !s.Transfer {
+		return
+	}
+	if el := time.Since(j.trStart).Seconds(); !j.trStart.IsZero() && el > 20 && j.trCopied > 0 {
+		r := float64(j.trCopied) / el
+		s.UpRate = r / 1e6
+		if rest := s.FlacEst - s.TrBytes; rest > 0 && s.FlacEst > 0 {
+			s.UpEta = int64(float64(rest) / r)
+		} else {
+			s.UpEta = 0
+		}
+	}
+	if s.ConvEta >= 0 && s.UpEta >= 0 {
+		s.Slowest = "umwandeln"
+		if s.UpEta > s.ConvEta {
+			s.Slowest = "hochladen"
+		}
+	}
+}
+
+func (j *Job) Running() bool {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.st.Phase == "scan" || j.st.Phase == "convert"
+}
+
+func (j *Job) set(f func(s *JobStatus)) {
+	j.mu.Lock()
+	f(&j.st)
+	j.mu.Unlock()
+}
+
+func (j *Job) note(msg string) {
+	j.set(func(s *JobStatus) {
+		s.Notes = append(s.Notes, msg)
+		if len(s.Notes) > 200 {
+			s.Notes = s.Notes[len(s.Notes)-200:]
+		}
+	})
+}
+
+func (j *Job) Stop() {
+	j.mu.Lock()
+	c := j.cancel
+	j.mu.Unlock()
+	if c != nil {
+		c()
+	}
+}
+
+// Start beginnt (oder setzt fort) die Verarbeitung einer Quelle.
+func (j *Job) Start(source string, cfg Config) error {
+	if j.Running() {
+		return fmt.Errorf("%s", msgBusy())
+	}
+	if cfg.StationCode == "" || cfg.TargetDir == "" {
+		return fmt.Errorf("%s", tr("bitte zuerst Station und Zielordner einrichten", "please set up station and target folder first"))
+	}
+	cfg.TargetDir = resolveTarget(cfg.TargetDir)
+	if st, err := os.Stat(cfg.TargetDir); err != nil || !st.IsDir() {
+		return fmt.Errorf(tr("die externe Festplatte wurde nicht gefunden (%s). Bitte anschließen oder unter „Einstellungen“ neu auswählen", "the external hard drive was not found (%s). Please connect it or choose it again under “Settings”"), cfg.TargetDir)
+	}
+	st, err := os.Stat(source)
+	if err != nil || !st.IsDir() {
+		return fmt.Errorf(tr("Ordner nicht gefunden: %s", "folder not found: %s"), source)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	j.mu.Lock()
+	j.st = JobStatus{Phase: "scan", Message: tr("Dateien werden gesucht …", "Searching for files …"), Source: source}
+	j.cancel = cancel
+	j.current = map[string]bool{}
+	j.newBytes = 0
+	j.trStart, j.trCopied = time.Time{}, 0
+	j.mu.Unlock()
+	go func() {
+		keepAwake(true)
+		defer keepAwake(false)
+		stopTick := make(chan struct{})
+		go func() {
+			t := time.NewTicker(15 * time.Second)
+			defer t.Stop()
+			for {
+				select {
+				case <-stopTick:
+					return
+				case <-t.C:
+					j.writeStatusFile()
+				}
+			}
+		}()
+		if err := j.run(ctx, source, cfg); err != nil {
+			j.set(func(s *JobStatus) { s.Phase = "error"; s.Message = err.Error() })
+			logf("Fehler: %v", err)
+		}
+		close(stopTick)
+		j.writeStatusFile()
+	}()
+	return nil
+}
+
+var skipDirs = map[string]bool{
+	"system volume information": true, "$recycle.bin": true, ".trashes": true,
+	".spotlight-v100": true, ".fseventsd": true, ".temporaryitems": true,
+}
+
+var nameRe = regexp.MustCompile(`^(.+?)_(\d{8})_(\d{6})`)
+
+func scanSource(src string) (wavs, others []srcFile, err error) {
+	err = filepath.WalkDir(src, func(p string, d os.DirEntry, e error) error {
+		if e != nil {
+			return nil // unlesbare Ordner überspringen
+		}
+		name := d.Name()
+		if d.IsDir() {
+			if p != src && (skipDirs[strings.ToLower(name)] || strings.HasPrefix(name, ".")) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if strings.HasPrefix(name, "._") || strings.HasPrefix(name, ".") {
+			return nil // macOS-Begleitdateien
+		}
+		info, e := d.Info()
+		if e != nil || !info.Mode().IsRegular() {
+			return nil
+		}
+		rel, _ := filepath.Rel(src, p)
+		f := srcFile{Rel: filepath.ToSlash(rel), Abs: p, Size: info.Size()}
+		ext := strings.ToLower(filepath.Ext(name))
+		switch {
+		case ext == ".wav" || ext == ".flac":
+			wavs = append(wavs, f)
+		case info.Size() < 50<<20:
+			others = append(others, f)
+		}
+		return nil
+	})
+	sort.Slice(wavs, func(a, b int) bool { return wavs[a].Rel < wavs[b].Rel })
+	return
+}
+
+func fingerprint(wavs []srcFile) string {
+	h := sha256.New()
+	for _, w := range wavs {
+		fmt.Fprintf(h, "%s:%d\n", filepath.Base(w.Rel), w.Size)
+	}
+	return hex.EncodeToString(h.Sum(nil))[:16]
+}
+
+func fileTime(rel string) (time.Time, string, bool) {
+	m := nameRe.FindStringSubmatch(filepath.Base(rel))
+	if m == nil {
+		return time.Time{}, "", false
+	}
+	t, err := time.Parse("20060102150405", m[2]+m[3])
+	if err != nil {
+		return time.Time{}, "", false
+	}
+	return t, m[1], true
+}
+
+var unsafeChars = regexp.MustCompile(`[^A-Za-z0-9ÄÖÜäöüß_-]+`)
+
+func safeName(s string) string {
+	s = strings.ReplaceAll(strings.TrimSpace(s), " ", "")
+	return unsafeChars.ReplaceAllString(s, "-")
+}
+
+func (j *Job) run(ctx context.Context, src string, cfg Config) error {
+	wavs, others, err := scanSource(src)
+	if err != nil {
+		return err
+	}
+	if len(wavs) == 0 {
+		return fmt.Errorf("%s", tr("im gewählten Ordner wurden keine Aufnahmen (WAV oder FLAC) gefunden", "no recordings (WAV or FLAC) were found in the chosen folder"))
+	}
+	fp := fingerprint(wavs)
+
+	var first, last time.Time
+	prefixes := map[string]int{}
+	for _, w := range wavs {
+		if t, p, ok := fileTime(w.Rel); ok {
+			if first.IsZero() || t.Before(first) {
+				first = t
+			}
+			if t.After(last) {
+				last = t
+			}
+			prefixes[p]++
+		}
+	}
+	prefix := ""
+	for p, n := range prefixes {
+		if prefix == "" || n > prefixes[prefix] {
+			prefix = p
+		}
+	}
+
+	// Sitzungsordner: vorhandenen wiederverwenden (Fortsetzen) oder neu anlegen.
+	sessionDir := lookupSession(fp)
+	if sessionDir == "" {
+		date := time.Now().Format("2006-01-02")
+		if !last.IsZero() {
+			date = last.Format("2006-01-02")
+		}
+		parts := []string{safeName(cfg.StationCode), safeName(cfg.StationName), date}
+		if prefix != "" {
+			parts = append(parts, safeName(prefix))
+		}
+		sessionDir = filepath.Join(cfg.TargetDir, strings.Join(parts, "_"))
+	}
+	audioDir := filepath.Join(sessionDir, "audio")
+	for _, d := range []string{audioDir, filepath.Join(sessionDir, "logs")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			return fmt.Errorf(tr("Zielordner kann nicht angelegt werden: %w", "target folder cannot be created: %w"), err)
+		}
+	}
+	saveSession(fp, sessionDir, src)
+	j.set(func(s *JobStatus) { s.SessionID = fp })
+	j.mu.Lock()
+	j.meta = statusMeta{Station: cfg.StationCode, StationName: cfg.StationName, Helper: cfg.Helper, Fingerprint: fp, Recorder: prefix}
+	j.mu.Unlock()
+
+	statePath := filepath.Join(sessionDir, "state.jsonl")
+	done := loadState(statePath)
+
+	var total, doneBytes int64
+	var todo []srcFile
+	resumed := 0
+	for _, w := range wavs {
+		total += w.Size
+		if e, ok := done[w.Rel]; ok && entryStillValid(e, audioDir) {
+			doneBytes += w.Size
+			resumed++
+		} else {
+			todo = append(todo, w)
+		}
+	}
+	var remaining int64 = total - doneBytes
+	if free, ok := freeSpace(cfg.TargetDir); ok && free < uint64(float64(remaining)*0.8)+(1<<30) {
+		return fmt.Errorf(tr("zu wenig Speicherplatz im Zielordner: frei %s, benötigt ca. %s", "not enough space in the target folder: %s free, about %s needed"),
+			human(int64(free)), human(int64(float64(remaining)*0.8)))
+	}
+
+	nFlac := 0
+	for _, w := range wavs {
+		if strings.EqualFold(filepath.Ext(w.Rel), ".flac") {
+			nFlac++
+		}
+	}
+	mode, msg := "wav", tr("Aufnahmen werden geprüft, ggf. repariert und nach FLAC umgewandelt …", "Recordings are being checked, repaired if needed and converted to FLAC …")
+	switch {
+	case nFlac == len(wavs):
+		mode, msg = "flac", tr("Die Aufnahmen liegen schon als FLAC vor: sie werden nur vollständig geprüft (Prüfsumme) und übernommen – nicht neu umgewandelt.", "The recordings are already FLAC: they are only fully checked (checksum) and taken over – not converted again.")
+	case nFlac > 0:
+		mode, msg = "gemischt", fmt.Sprintf(tr("%d Aufnahmen werden umgewandelt, %d vorhandene FLAC-Dateien nur geprüft und übernommen …", "%d recordings are converted, %d existing FLAC files are only checked and taken over …"), len(wavs)-nFlac, nFlac)
+	}
+	j.set(func(s *JobStatus) {
+		s.Phase = "convert"
+		s.Mode = mode
+		s.Message = msg
+		s.SessionDir = sessionDir
+		s.TotalFiles = len(wavs)
+		s.TotalBytes = total
+		s.DoneBytes = doneBytes
+		s.DoneFiles = resumed
+		s.Resumed = resumed
+		if !first.IsZero() {
+			s.FirstFile = first.Format("02.01.2006 15:04")
+			s.LastFile = last.Format("02.01.2006 15:04")
+		}
+		for _, e := range done {
+			s.FlacBytes += e.Bytes
+			switch e.Status {
+			case "repariert":
+				s.Repaired++
+			case "unbrauchbar":
+				s.Unusable++
+			case "fehler":
+				s.Errors++
+			}
+		}
+	})
+	j.writeStatusFile()
+	if resumed > 0 {
+		j.note(fmt.Sprintf(tr("Fortsetzung: %d von %d Dateien waren schon fertig.", "Resumed: %d of %d files were already done."), resumed, len(wavs)))
+	}
+	j.mu.Lock()
+	j.started = time.Now()
+	j.mu.Unlock()
+
+	// Logdateien kopieren (klein, jedes Mal aktualisieren).
+	for _, o := range others {
+		dst := filepath.Join(sessionDir, "logs", filepath.FromSlash(o.Rel))
+		os.MkdirAll(filepath.Dir(dst), 0o755)
+		if err := copyFile(o.Abs, dst); err != nil {
+			j.note(tr("Logdatei nicht kopierbar: ", "log file could not be copied: ") + o.Rel)
+		}
+	}
+
+	// Referenzformat für Dateien ohne Formatkopf.
+	var refFmt *WavFormat
+	for i := 0; i < len(wavs) && i < 50; i++ {
+		if !strings.EqualFold(filepath.Ext(wavs[i].Rel), ".wav") {
+			continue
+		}
+		if wi, err := AnalyzeWav(wavs[i].Abs); err == nil && wi.FormatOK {
+			f := wi.Format
+			refFmt = &f
+			break
+		}
+	}
+
+	useCloud := !cfg.Cloud.Empty()
+	trDone := make(chan struct{})
+	if useCloud {
+		trDir := cloudPrefix + filepath.Base(sessionDir)
+		j.set(func(s *JobStatus) { s.Transfer = true; s.TrDir = trDir })
+		setSessionTransfer(fp, trDir)
+		go func() {
+			t := time.NewTicker(30 * time.Second)
+			defer t.Stop()
+			for {
+				select {
+				case <-trDone:
+					return
+				case <-t.C:
+					j.upload(ctx, sessionDir, false) // schon während der Umwandlung hochladen
+				}
+			}
+		}()
+	}
+	defer close(trDone)
+
+	stateF, err := os.OpenFile(statePath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	defer stateF.Close()
+	var stateMu sync.Mutex
+	record := func(e FileEntry) {
+		b, _ := json.Marshal(e)
+		stateMu.Lock()
+		stateF.Write(append(b, '\n'))
+		stateF.Sync()
+		stateMu.Unlock()
+	}
+
+	workers := runtime.NumCPU() - 1
+	if workers > 4 {
+		workers = 4
+	}
+	if workers < 1 {
+		workers = 1
+	}
+	jobs := make(chan srcFile)
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for f := range jobs {
+				e := j.processFile(f, audioDir, sessionDir, refFmt)
+				record(e)
+			}
+		}()
+	}
+loop:
+	for _, f := range todo {
+		select {
+		case <-ctx.Done():
+			break loop
+		case jobs <- f:
+		}
+	}
+	close(jobs)
+	wg.Wait()
+
+	if ctx.Err() != nil {
+		j.set(func(s *JobStatus) {
+			s.Phase = "stopped"
+			s.Message = tr("Angehalten. Beim nächsten Start mit derselben Karte geht es hier weiter.", "Paused. Next time you start with the same card, it continues here.")
+		})
+		return nil
+	}
+
+	// Abschluss: Manifest + Bericht.
+	all := loadState(statePath)
+	if err := writeReport(sessionDir, cfg, wavs, all, first, last, prefix, fp); err != nil {
+		return err
+	}
+	if useCloud {
+		j.set(func(s *JobStatus) {
+			s.Message = tr("Umwandlung fertig – Dateien werden zu CoBiS hochgeladen …", "Conversion done – files are being uploaded to CoBiS …")
+		})
+		j.writeStatusFile()
+		if err := j.uploadUntilDone(ctx, sessionDir); err != nil {
+			return nil
+		}
+	}
+	markSessionComplete(fp)
+	j.set(func(s *JobStatus) {
+		s.Phase = "done"
+		s.Message = tr("Fertig! Alle Aufnahmen sind geprüft und liegen als FLAC auf der Festplatte.", "Done! All recordings are checked and saved as FLAC on the hard drive.")
+		if s.Transfer {
+			s.Message = tr("Fertig! Alle Aufnahmen sind umgewandelt, auf der Festplatte gesichert und zu CoBiS hochgeladen.", "Done! All recordings are converted, saved on the hard drive and uploaded to CoBiS.")
+		}
+	})
+	return nil
+}
+
+func entryStillValid(e FileEntry, audioDir string) bool {
+	if e.Status == "unbrauchbar" {
+		return true
+	}
+	if e.Status == "fehler" {
+		return false // beim nächsten Lauf erneut versuchen
+	}
+	st, err := os.Stat(filepath.Join(audioDir, filepath.FromSlash(e.Flac)))
+	return err == nil && st.Size() == e.Bytes
+}
+
+func (j *Job) processFile(f srcFile, audioDir, sessionDir string, refFmt *WavFormat) FileEntry {
+	name := filepath.Base(f.Rel)
+	j.mu.Lock()
+	j.current[name] = true
+	j.mu.Unlock()
+	var counted int64
+	finish := func(e FileEntry) FileEntry {
+		j.mu.Lock()
+		delete(j.current, name)
+		rest := f.Size - counted
+		j.st.DoneBytes += rest
+		j.newBytes += rest
+		j.st.DoneFiles++
+		j.st.FlacBytes += e.Bytes
+		switch e.Status {
+		case "repariert":
+			j.st.Repaired++
+		case "unbrauchbar":
+			j.st.Unusable++
+		case "fehler":
+			j.st.Errors++
+		}
+		j.mu.Unlock()
+		return e
+	}
+	e := FileEntry{Rel: f.Rel, WavSize: f.Size}
+
+	// Sonderfall: bereits konvertierte FLAC-Dateien → prüfen und unverändert übernehmen.
+	if strings.EqualFold(filepath.Ext(f.Rel), ".flac") {
+		dst := filepath.Join(audioDir, filepath.FromSlash(f.Rel))
+		os.MkdirAll(filepath.Dir(dst), 0o755)
+		if err := VerifyFlac(f.Abs, func(n int64) {
+			j.mu.Lock()
+			j.st.DoneBytes += n
+			j.newBytes += n
+			j.mu.Unlock()
+			counted += n
+		}); err != nil {
+			e.Status, e.Error = "unbrauchbar", tr("FLAC beschädigt: ", "FLAC damaged: ")+err.Error()
+			j.note(name + ": " + e.Error)
+			if f.Size < 200<<20 {
+				dd := filepath.Join(sessionDir, "defekt")
+				os.MkdirAll(dd, 0o755)
+				copyFile(f.Abs, filepath.Join(dd, name))
+			}
+			return finish(e)
+		}
+		if err := copyFile(f.Abs, dst); err != nil {
+			e.Status, e.Error = "fehler", err.Error()
+			return finish(e)
+		}
+		size, sum, err := hashFile(dst)
+		if err != nil {
+			e.Status, e.Error = "fehler", err.Error()
+			return finish(e)
+		}
+		e.Status, e.Flac, e.Bytes, e.SHA256 = "ok", f.Rel, size, sum
+		return finish(e)
+	}
+
+	wi, err := AnalyzeWav(f.Abs)
+	if err != nil {
+		e.Status, e.Error = "fehler", err.Error()
+		j.note(name + ": " + err.Error())
+		return finish(e)
+	}
+	if wi.Unusable == "" && !wi.FormatOK {
+		if refFmt == nil {
+			wi.Unusable = tr("Formatangaben fehlen und es gibt keine intakte Nachbardatei", "format information missing and there is no intact neighbouring file")
+		} else {
+			wi.Format = *refFmt
+			wi.FormatOK = true
+			wi.Repairs = append(wi.Repairs, tr("Formatangaben fehlten – von intakter Nachbardatei übernommen", "format information was missing – taken from an intact neighbouring file"))
+			if r := wi.DataBytes % int64(refFmt.BlockAlign); r != 0 {
+				wi.DataBytes -= r
+			}
+			if wi.DataBytes <= 0 {
+				wi.Unusable = tr("enthält keine Audiodaten", "contains no audio data")
+			}
+		}
+	}
+	if wi.Unusable != "" {
+		e.Status, e.Error = "unbrauchbar", wi.Unusable
+		j.note(name + tr(": unbrauchbar – ", ": unusable – ") + wi.Unusable)
+		if f.Size > 0 && f.Size < 200<<20 { // Original für Ralph aufheben
+			dd := filepath.Join(sessionDir, "defekt")
+			os.MkdirAll(dd, 0o755)
+			copyFile(f.Abs, filepath.Join(dd, name))
+		}
+		return finish(e)
+	}
+
+	rel := strings.TrimSuffix(f.Rel, filepath.Ext(f.Rel)) + ".flac"
+	dst := filepath.Join(audioDir, filepath.FromSlash(rel))
+	os.MkdirAll(filepath.Dir(dst), 0o755)
+	tmp := dst + ".part"
+	res, err := EncodeFlac(f.Abs, wi, tmp, name, func(n int64) {
+		j.mu.Lock()
+		j.st.DoneBytes += n
+		j.newBytes += n
+		j.mu.Unlock()
+		counted += n
+	})
+	if err == nil {
+		err = os.Rename(tmp, dst)
+	}
+	if err != nil {
+		os.Remove(tmp)
+		e.Status, e.Error = "fehler", err.Error()
+		j.note(name + ": " + err.Error())
+		return finish(e)
+	}
+	e.Flac, e.Bytes, e.SHA256 = rel, res.Bytes, res.SHA256
+	e.Status = "ok"
+	if len(wi.Repairs) > 0 {
+		e.Status = "repariert"
+		e.Repairs = wi.Repairs
+		j.note(name + tr(": repariert – ", ": repaired – ") + strings.Join(wi.Repairs, "; "))
+	}
+	return finish(e)
+}
+
+func loadState(p string) map[string]FileEntry {
+	m := map[string]FileEntry{}
+	f, err := os.Open(p)
+	if err != nil {
+		return m
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 1<<20), 1<<20)
+	for sc.Scan() {
+		var e FileEntry
+		if json.Unmarshal(sc.Bytes(), &e) == nil && e.Rel != "" {
+			m[e.Rel] = e // spätere Einträge überschreiben frühere
+		}
+	}
+	return m
+}
+
+func copyFile(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.Create(dst + ".part")
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		os.Remove(dst + ".part")
+		return err
+	}
+	if err := out.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(dst+".part", dst); err != nil {
+		return err
+	}
+	if st, err := in.Stat(); err == nil { // Änderungsdatum erhalten (wichtig für Logs)
+		os.Chtimes(dst, st.ModTime(), st.ModTime())
+	}
+	return nil
+}
+
+func human(b int64) string {
+	switch {
+	case b >= 1e12:
+		return fmt.Sprintf("%.2f TB", float64(b)/1e12)
+	case b >= 1e9:
+		return fmt.Sprintf("%.1f GB", float64(b)/1e9)
+	case b >= 1e6:
+		return fmt.Sprintf("%.0f MB", float64(b)/1e6)
+	}
+	return fmt.Sprintf("%d KB", b/1000)
+}
+
+func msgBusy() string {
+	return tr("es läuft bereits eine Übertragung", "a transfer is already running")
+}

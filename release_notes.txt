@@ -1,0 +1,1 @@
+0.9.2: Windows-Paket als ZIP (Vorbereitung Code-Signatur), Cloud-Größe laut Tarif, Sender DE/EN, Mac/Linux-Pakete

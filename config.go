@@ -1,0 +1,254 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+)
+
+type Config struct {
+	StationCode string `json:"station_code"`
+	StationName string `json:"station_name"`
+	Helper      string `json:"helper"`
+	TargetDir   string `json:"target_dir"`
+	TransferDir string `json:"transfer_dir,omitempty"`    // alt (OneDrive-Testphase), wird nicht mehr genutzt
+	Cloud       Access `json:"cloud"`                     // Zugang zum Cloud-Speicher (Unterkonto der Station)
+	Preset      bool   `json:"vorkonfiguriert,omitempty"` // Station + Zugang kamen eingebaut mit der exe
+	// Stations: alle Stationen des Helfers mit eigenem Zugang (ab 0.8.5, nur bei mehreren).
+	// StationCode/StationName/Cloud sind dann die zuletzt benutzte Station.
+	Stations []StationAccess `json:"stationen,omitempty"`
+	Lang     string          `json:"sprache,omitempty"` // "de" | "en" (ab 0.8.9)
+}
+
+// Session merkt sich, wohin eine Karte (Fingerabdruck) konvertiert wird.
+type Session struct {
+	Dir      string    `json:"dir"`
+	Source   string    `json:"source"`
+	Started  time.Time `json:"started"`
+	Complete bool      `json:"complete"`
+	TrDir    string    `json:"transfer_dir,omitempty"` // Ordner der Übertragung im Cloud-Ordner
+	Ack      bool      `json:"quittung_gelesen,omitempty"`
+	Hidden   bool      `json:"ausgeblendet,omitempty"` // in „Bisherige Übertragungen“ weggeklickt
+}
+
+// Receipt ist die Quittung des Empfängers (quittung.json im Übertragungsordner).
+type Receipt struct {
+	Empfangen string `json:"empfangen"`
+	Dateien   int    `json:"dateien"`
+	Station   string `json:"station"`
+	Zeitraum  string `json:"zeitraum"`
+}
+
+func readReceipt(trDir string) *Receipt {
+	if trDir == "" {
+		return nil
+	}
+	if name, ok := cloudName(trDir); ok {
+		return cloudReceipt(name)
+	}
+	b, err := os.ReadFile(filepath.Join(trDir, "quittung.json"))
+	if err != nil {
+		return nil
+	}
+	var r Receipt
+	if json.Unmarshal(b, &r) != nil || r.Empfangen == "" {
+		return nil
+	}
+	return &r
+}
+
+func setSessionTransfer(fp, trDir string) {
+	cfgMu.Lock()
+	defer cfgMu.Unlock()
+	m := loadSessions()
+	s := m[fp]
+	s.TrDir = trDir
+	m[fp] = s
+	writeJSON(filepath.Join(appDir, "sessions.json"), m)
+}
+
+// receipts: Übertragungen mit Quittung, die der Helfer noch nicht bestätigt hat.
+func receipts() []map[string]any {
+	cfgMu.Lock()
+	m := loadSessions()
+	cfgMu.Unlock()
+	out := []map[string]any{}
+	for fp, s := range m {
+		if s.Ack || s.TrDir == "" {
+			continue
+		}
+		if r := readReceipt(s.TrDir); r != nil {
+			out = append(out, map[string]any{"id": fp, "name": filepath.Base(s.Dir), "quittung": r})
+		}
+	}
+	return out
+}
+
+func ackReceipt(fp string) {
+	cfgMu.Lock()
+	defer cfgMu.Unlock()
+	m := loadSessions()
+	if s, ok := m[fp]; ok {
+		s.Ack = true
+		m[fp] = s
+		writeJSON(filepath.Join(appDir, "sessions.json"), m)
+	}
+}
+
+var (
+	cfgMu  sync.Mutex
+	appDir string
+	logger *log.Logger
+)
+
+func initAppDir() {
+	base, err := os.UserConfigDir()
+	if err != nil {
+		base, _ = os.UserHomeDir()
+	}
+	appDir = filepath.Join(base, "CoBiS-Transfer")
+	os.MkdirAll(appDir, 0o755)
+	lf, err := os.OpenFile(filepath.Join(appDir, "cobis-transfer.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if err == nil {
+		logger = log.New(lf, "", log.LstdFlags)
+	} else {
+		logger = log.New(os.Stderr, "", log.LstdFlags)
+	}
+}
+
+func logf(format string, a ...any) { logger.Printf(format, a...) }
+
+func loadConfig() Config {
+	cfgMu.Lock()
+	defer cfgMu.Unlock()
+	var c Config
+	if b, err := os.ReadFile(filepath.Join(appDir, "config.json")); err == nil {
+		json.Unmarshal(b, &c)
+	}
+	setLang(c.Lang)
+	return c
+}
+
+func saveConfig(c Config) error {
+	cfgMu.Lock()
+	defer cfgMu.Unlock()
+	if c.TargetDir != "" {
+		if err := os.MkdirAll(c.TargetDir, 0o755); err != nil {
+			if v := filepath.VolumeName(c.TargetDir); v != "" {
+				if _, e := os.Stat(v + `\`); e != nil {
+					return fmt.Errorf(tr("die Festplatte %s ist nicht angeschlossen. Bitte anschließen oder über „Festplatte wählen …“ eine andere wählen", "the hard drive %s is not connected. Please connect it or choose another one via “Choose hard drive …”"), v)
+				}
+			}
+			return fmt.Errorf(tr("der Ordner %s kann nicht angelegt werden. Bitte über „Festplatte wählen …“ eine andere Festplatte wählen", "the folder %s cannot be created. Please choose another hard drive via “Choose hard drive …”"), c.TargetDir)
+		}
+	}
+	return writeJSON(filepath.Join(appDir, "config.json"), c)
+}
+
+func writeJSON(p string, v any) error {
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := p + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, p)
+}
+
+func loadSessions() map[string]Session {
+	m := map[string]Session{}
+	if b, err := os.ReadFile(filepath.Join(appDir, "sessions.json")); err == nil {
+		json.Unmarshal(b, &m)
+	}
+	return m
+}
+
+func lookupSession(fp string) string {
+	cfgMu.Lock()
+	defer cfgMu.Unlock()
+	if s, ok := loadSessions()[fp]; ok {
+		if st, err := os.Stat(s.Dir); err == nil && st.IsDir() {
+			return s.Dir
+		}
+	}
+	return ""
+}
+
+func saveSession(fp, dir, src string) {
+	cfgMu.Lock()
+	defer cfgMu.Unlock()
+	m := loadSessions()
+	s := m[fp]
+	if s.Dir == "" {
+		s.Started = time.Now()
+	}
+	s.Dir, s.Source = dir, src
+	s.Hidden = false // wieder benutzt → wieder anzeigen
+	m[fp] = s
+	writeJSON(filepath.Join(appDir, "sessions.json"), m)
+}
+
+func markSessionComplete(fp string) {
+	cfgMu.Lock()
+	defer cfgMu.Unlock()
+	m := loadSessions()
+	s := m[fp]
+	s.Complete = true
+	m[fp] = s
+	writeJSON(filepath.Join(appDir, "sessions.json"), m)
+}
+
+// openSessions liefert unterbrochene Übertragungen für den Hinweis „Fortsetzen“.
+func openSessions() []Session {
+	cfgMu.Lock()
+	defer cfgMu.Unlock()
+	var out []Session
+	for _, s := range loadSessions() {
+		if !s.Complete {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// resolveTarget: Externe Festplatten bekommen unter Windows nicht immer denselben
+// Laufwerksbuchstaben. Fehlt der Zielordner, wird derselbe Pfad auf den anderen
+// Laufwerken gesucht und die Einstellung automatisch angepasst.
+func resolveTarget(p string) string {
+	if st, err := os.Stat(p); err == nil && st.IsDir() {
+		return p
+	}
+	if len(p) < 3 || p[1] != ':' {
+		return p
+	}
+	rest := p[2:]
+	for _, r := range roots() {
+		cand := filepath.Join(r[:2], rest)
+		if st, err := os.Stat(cand); err == nil && st.IsDir() {
+			c := loadConfig()
+			c.TargetDir = cand
+			saveConfig(c)
+			logf("Zielordner auf %s gefunden (vorher %s)", cand, p)
+			return cand
+		}
+	}
+	return p
+}
+
+// hideSession: Eintrag aus „Bisherige Übertragungen“ ausblenden (Daten bleiben erhalten).
+func hideSession(fp string) {
+	cfgMu.Lock()
+	defer cfgMu.Unlock()
+	m := loadSessions()
+	if s, ok := m[fp]; ok {
+		s.Hidden = true
+		m[fp] = s
+		writeJSON(filepath.Join(appDir, "sessions.json"), m)
+	}
+}

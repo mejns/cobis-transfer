@@ -1,0 +1,481 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CoBiS-Sender</title>
+<link rel="icon" type="image/png" href="/favicon.png">
+<style>
+  :root { --bg:#f4f6f5; --card:#fff; --ink:#1d2a26; --muted:#5f6f69; --accent:#1f6f5c; --accent2:#2d8f77;
+          --warn:#b26a00; --bad:#b3261e; --line:#dfe5e2; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--ink); }
+  header { background:var(--accent); color:#fff; padding:12px 24px; display:flex; align-items:center; gap:16px; }
+  header img { width:56px; height:56px; border-radius:50%; background:#fff; box-shadow:0 1px 4px rgba(0,0,0,.25); }
+  header h1 { margin:0; font-size:20px; font-weight:650; letter-spacing:.2px; }
+  header .st { opacity:.9; font-size:15px; }
+  header a { color:#d6efe7; font-size:13px; margin-left:auto; cursor:pointer; text-decoration:underline; }
+  main { max-width:720px; margin:28px auto; padding:0 16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:22px 24px; margin-bottom:18px; }
+  h2 { margin:0 0 12px; font-size:18px; }
+  label { display:block; font-weight:600; margin:14px 0 6px; font-size:14px; }
+  select, input[type=text] { width:100%; padding:10px 12px; font-size:15px; border:1px solid #c7d1cd; border-radius:8px; background:#fff; }
+  .row { display:flex; gap:10px; align-items:center; }
+  .row input { flex:1; }
+  button { font:inherit; border:0; border-radius:8px; padding:10px 18px; cursor:pointer; background:#e7ecea; color:var(--ink); }
+  button.primary { background:var(--accent); color:#fff; font-weight:600; }
+  button.primary:hover { background:var(--accent2); }
+  button.big { font-size:18px; padding:14px 28px; width:100%; margin-top:16px; }
+  button:disabled { opacity:.45; cursor:default; }
+  .muted { color:var(--muted); font-size:14px; }
+  .path { font-family:ui-monospace,Consolas,monospace; font-size:14px; background:#f0f3f2; padding:8px 10px; border-radius:6px; word-break:break-all; }
+  .segbar { display:flex; gap:4px; height:24px; margin:14px 0 6px; }
+  .seg { flex:0 0 auto; border-radius:12px; overflow:hidden; position:relative; }
+  .seg > div { height:100%; width:0; transition:width .6s; }
+  .segA { background:#dceee7; } .segA > div { background:linear-gradient(90deg,var(--accent),var(--accent2)); }
+  .segB { background:#dde8f4; } .segB > div { background:linear-gradient(90deg,#2f6fae,#4a8fd0); }
+  .bar2 { position:relative; height:24px; margin:14px 0 8px; border-radius:12px; background:#e6ecea; overflow:hidden; }
+  .bar2 > div { position:absolute; left:0; top:0; bottom:0; width:0; border-radius:12px; transition:width .6s; }
+  .bar2 .bConv { background:#bfe0d3; } .bar2 .bUp { background:linear-gradient(90deg,var(--accent),var(--accent2)); }
+  .plines { font-size:14px; margin:4px 0 6px; } .plines div { margin:3px 0; } .plines .k { display:inline-block; min-width:96px; color:var(--muted); }
+  .sw { display:inline-block; width:10px; height:10px; border-radius:3px; margin-right:6px; vertical-align:-1px; }
+  .legend { display:flex; gap:6px 22px; flex-wrap:wrap; font-size:13px; color:var(--muted); margin-bottom:6px; }
+  .legend b { color:var(--ink); } .dot { display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:5px; vertical-align:-1px; }
+  .pct { font-size:34px; font-weight:700; white-space:nowrap; }
+  .eta { font-size:15px; text-align:right; }
+  .stats { display:grid; grid-template-columns:1fr 1fr; gap:6px 18px; margin-top:14px; font-size:14px; }
+  .stats b { font-weight:600; }
+  .banner { background:#fff6e5; border:1px solid #f0d49c; border-radius:10px; padding:12px 14px; margin-bottom:14px; font-size:14px; }
+  .error { background:#fdecea; border:1px solid #f3b8b3; color:var(--bad); border-radius:10px; padding:12px 14px; margin-top:12px; }
+  .ok { color:var(--accent); }
+  details { margin-top:14px; font-size:13px; }
+  details ul { max-height:220px; overflow:auto; padding-left:18px; margin:6px 0; }
+  .hidden { display:none !important; }
+  .modal { position:fixed; inset:0; background:rgba(0,0,0,.35); display:flex; align-items:center; justify-content:center; padding:16px; }
+  .modal .card { width:100%; max-width:620px; max-height:85vh; display:flex; flex-direction:column; margin:0; }
+  .list { overflow:auto; border:1px solid var(--line); border-radius:8px; margin:10px 0; flex:1; min-height:180px; }
+  .list div { padding:9px 12px; border-bottom:1px solid #eef2f0; cursor:pointer; }
+  .list div:hover { background:#eef6f3; }
+  .actions { display:flex; gap:10px; justify-content:flex-end; margin-top:10px; flex-wrap:wrap; }
+  .steps { display:flex; gap:8px; margin-bottom:18px; font-size:13px; }
+  .steps span { flex:1; text-align:center; padding:7px; border-radius:8px; background:#e7ecea; color:var(--muted); }
+  .steps span.on { background:var(--accent); color:#fff; }
+  .steps span.done { background:#cfe7df; color:var(--accent); }
+  .xbtn { position:absolute; top:6px; right:8px; background:none; border:none; font-size:16px; color:#888; cursor:pointer; padding:2px 6px; }
+  .xbtn:hover { color:#b3261e; }
+  #hdrHelp { margin-left:auto; cursor:pointer; background:#fff; color:var(--accent,#1f6f5c); border-radius:8px; padding:6px 12px; font-weight:600; text-decoration:none; }
+  #hdrHelp + #hdrEdit { margin-left:12px; }
+  #tour { position:fixed; inset:0; background:rgba(20,40,35,.35); z-index:50; display:flex; align-items:flex-end; justify-content:center; padding:24px; }
+  #tour.hidden { display:none; }
+  #tourBox { background:#fff; border-radius:14px; padding:18px 20px; max-width:560px; width:100%; box-shadow:0 10px 40px rgba(0,0,0,.25); }
+  .tourHi { position:relative; z-index:51; outline:4px solid #f2b705; outline-offset:4px; border-radius:8px; background:#fff; }
+</style>
+</head>
+<body>
+<header>
+  <img src="/logo.png" alt="CoBiS">
+  <h1>CoBiS-Sender</h1>
+  <span class="st" id="hdrStation"></span>
+  <a id="hdrHelp" onclick="tourStart()" title="Kurze Anleitung durch das Programm" data-en-title="Short guide through the program" data-en="❔ Guide">❔ Anleitung</a>
+  <a id="hdrEdit" class="hidden" onclick="showSetup()" data-en="Settings">Einstellungen</a>
+</header>
+<div id="tour" class="hidden">
+  <div id="tourBox">
+    <div class="muted" id="tourNo"></div>
+    <h3 id="tourTitle" style="margin:4px 0 8px"></h3>
+    <div id="tourText"></div>
+    <div class="actions" style="margin-top:14px;display:flex;gap:8px;justify-content:space-between">
+      <button onclick="tourEnd()" data-en="Close">Schließen</button>
+      <span style="display:flex;gap:8px"><button id="tourBack" onclick="tourGo(-1)" data-en="Back">Zurück</button><button class="primary" id="tourNext" onclick="tourGo(1)" data-en="Next">Weiter</button></span>
+    </div>
+  </div>
+</div>
+<main>
+
+  <!-- Einrichtung (nur beim ersten Start) -->
+  <section id="setup" class="card hidden">
+    <h2 data-en="One-time setup">Einmalige Einrichtung</h2>
+    <label data-en="Language">Sprache</label>
+    <div class="row" style="gap:8px;margin-bottom:6px"><button id="langDe" onclick="chooseLang('de')">Deutsch</button><button id="langEn" onclick="chooseLang('en')">English</button></div>
+    <p class="muted" id="setupIntro" data-en="Choose your station once – after that only the SD card.">Einmal Station wählen – danach nur noch die SD-Karte.</p>
+    <div id="presetInfo" class="hidden"><p class="muted" data-en="Station and access are set up. Choose the external hard drive once – after that only the SD card.">Station und Zugang sind eingerichtet. Wähle einmal die externe Festplatte – danach nur noch die SD-Karte.</p>
+      <label>Station</label><div id="presetStation" style="font-weight:600;margin:2px 0 8px"></div></div>
+    <div id="stationBox"><label for="station">Station</label>
+    <select id="station"></select></div>
+    <label for="helper" data-en="Your name (optional)">Dein Name (optional)</label>
+    <input type="text" id="helper" placeholder="z. B. Maria Muster" data-en-ph="e.g. Maria Muster">
+    <label data-en="External hard drive (from CoBiS) – the converted files are saved here">Externe Festplatte (von CoBiS) – hier werden die umgewandelten Dateien gespeichert</label>
+    <div class="row"><input type="text" id="target" readonly placeholder="– noch keine Festplatte gewählt –" data-en-ph="– no hard drive chosen yet –" onclick="browse('target')"><button onclick="browse('target')" data-en="Choose hard drive …">Festplatte wählen …</button></div>
+    <p class="muted" data-en="Connect the hard drive and choose it (e.g. <code>E:\</code>). Needs about 70 % of the card size.">Festplatte anschließen und auswählen (z. B. <code>E:\</code>). Braucht etwa 70 % der Kartengröße.</p>
+    <div id="cloudBox"><label for="cloudCode" data-en="Access code for the transfer to CoBiS">Zugangscode für die Übertragung an CoBiS</label>
+    <div class="row"><input type="text" id="cloudCode" placeholder="COBIS-… (bekommst du von CoBiS per E-Mail)" data-en-ph="COBIS-… (you get it from CoBiS by e-mail)" autocomplete="off" spellcheck="false"><button onclick="testCloud()" data-en="Test connection">Verbindung prüfen</button></div>
+    <p class="muted" id="cloudInfo"></p></div>
+    <div id="setupErr" class="error hidden"></div>
+    <div style="display:flex;gap:10px"><button class="big" id="setupCancel" onclick="cancelSetup()" style="flex:0 0 auto;width:auto" data-en="Cancel">Abbrechen</button><button class="primary big" style="flex:1;width:auto" onclick="saveSetup()" data-en="Save">Speichern</button></div>
+  </section>
+
+  <!-- Auswahl & Start -->
+  <section id="pick" class="card hidden">
+    <div id="diskHint" class="error hidden" style="margin-bottom:12px"></div>
+    <div class="steps"><span class="on" data-en="1 · Choose card">1 · Karte wählen</span><span data-en="2 · Convert &amp; upload">2 · Umwandeln &amp; Hochladen</span><span data-en="3 · At CoBiS">3 · Bei CoBiS</span></div>
+    <div id="resumeBanner" class="banner hidden"></div>
+    <div id="rcList"></div>
+    <div id="histBox" class="hidden" style="margin-bottom:18px">
+      <h2 data-en="Previous transfers">Bisherige Übertragungen</h2>
+      <div id="histList"></div>
+    </div>
+    <h2 id="newTitle"></h2>
+    <p class="muted" data-en="Insert the SD card and choose its drive (e.g. “USB drive (D:)”). Nothing on the card is changed.<br><span style='font-size:13px'>Data already on a hard drive? Then simply choose that folder.</span>">SD-Karte einstecken und ihr Laufwerk wählen (z. B. „USB-Laufwerk (D:)“). Auf der Karte wird nichts verändert.<br><span style="font-size:13px">Daten schon auf einer Festplatte? Dann einfach diesen Ordner wählen.</span></p>
+    <div class="row"><div id="srcPath" class="path" style="flex:1"></div><button class="primary" onclick="browse('source')" data-en="Choose card …">Karte wählen …</button></div>
+    <p id="srcInfo" class="muted"></p>
+    <div id="startErr" class="error hidden"></div>
+    <button id="startBtn" class="primary big" disabled onclick="start()">Start</button>
+  </section>
+
+  <!-- Fortschritt -->
+  <section id="run" class="card hidden">
+    <div class="steps"><span class="done" data-en="1 · Card chosen">1 · Karte gewählt</span><span class="on" id="stepConv"></span><span id="stepRc" data-en="3 · At CoBiS">3 · Bei CoBiS</span></div>
+    <h2 id="runTitle"></h2>
+    <div class="row" style="justify-content:space-between"><span class="pct" id="pct">0 %</span><span class="eta" id="eta"></span></div>
+    <div class="bar2"><div class="bConv" id="fillA"></div><div class="bUp" id="fillB"></div></div>
+    <div class="plines">
+      <div><span class="sw" style="background:#bfe0d3"></span><span class="k" id="lgA"></span> <span id="lnA"></span></div>
+      <div id="lnBwrap"><span class="sw" style="background:var(--accent)"></span><span class="k" data-en="Upload">Hochladen</span> <span id="lnB"></span></div>
+    </div>
+    <div class="muted" id="runMsg"></div>
+    <div class="muted" id="slowHint" style="margin-top:4px"></div>
+    <div class="stats">
+      <span><span data-en="Repaired:">Repariert:</span> <b id="sRep"></b></span>
+      <span><span data-en="Unusable:">Unbrauchbar:</span> <b id="sBad"></b></span>
+      <span><span data-en="Recordings from:">Aufnahmen von:</span> <b id="sFirst"></b></span>
+      <span><span data-en="to:">bis:</span> <b id="sLast"></b></span>
+    </div>
+    <p class="muted" id="cur"></p>
+    <div id="runErr" class="error hidden"></div>
+    <details id="notesBox" class="hidden"><summary><span data-en="Notes on individual files">Hinweise zu einzelnen Dateien</span> (<span id="nCount">0</span>)</summary><ul id="notes"></ul></details>
+    <div class="actions">
+      <button id="stopBtn" onclick="stopJob()" data-en="Pause">Anhalten</button>
+      <button id="resumeBtn" class="primary hidden" onclick="resumeJob()" data-en="▶ Continue">▶ Weiter</button>
+      <button id="openBtn" class="hidden" onclick="api('/api/open',{})" data-en="Open folder">Ordner öffnen</button>
+      <button id="againBtn" class="primary hidden" onclick="reset()" data-en="Next card">Weitere Karte</button>
+    </div>
+    <div id="rcWait" class="banner hidden" style="background:#eef3f8;border-color:#c9d9ea"><span data-en="⏳ <b>Waiting for confirmation from CoBiS.</b> As soon as all data has arrived at CoBiS, a message appears here. Until then please do <b>not</b> format the SD card or the hard drive.">⏳ <b>Warte auf Bestätigung von CoBiS.</b> Sobald alle Daten bei CoBiS angekommen sind, erscheint hier ein Hinweis. Bis dahin bitte SD-Karte und Festplatte <b>nicht</b> formatieren.</span></div>
+    <div id="rcOk" class="banner hidden" style="background:#dff1ea;border-color:#9fd3bf;color:#14513f"></div>
+    <p class="muted" id="runHint" data-en="You can pause or switch off at any time – next time it continues here.">Anhalten oder Ausschalten ist jederzeit möglich – beim nächsten Start geht es hier weiter.</p>
+  </section>
+
+  <p class="muted" style="text-align:center">Version <span id="ver"></span> · Update: <span id="upd"></span></p>
+</main>
+
+<!-- Ordnerauswahl -->
+<div id="modal" class="modal hidden">
+  <div class="card">
+    <h2 id="mTitle"></h2>
+    <div class="row"><input type="text" id="mPath" placeholder="Pfad eingeben oder unten auswählen" data-en-ph="Enter a path or choose below"><button onclick="ls(document.getElementById('mPath').value)" data-en="Open">Öffnen</button></div>
+    <div class="list" id="mList"></div>
+    <div class="muted" id="mInfo"></div>
+    <div class="actions">
+      <button onclick="closeModal()" data-en="Cancel">Abbrechen</button>
+      <button class="primary" onclick="choose()" data-en="Choose this folder">Diesen Ordner wählen</button>
+    </div>
+  </div>
+</div>
+
+<script>
+// ---- Sprache (ab 0.8.9) ----
+// Jeder sichtbare Text steht als Paar: T("Deutsch", "English"); feste Texte im HTML mit data-en="…".
+// lang_test.go prüft, dass nichts nur auf Deutsch dasteht.
+let LANG = "de";
+try { LANG = localStorage.getItem("cobisLang") === "en" ? "en" : "de"; } catch(e){}
+const T = (de, en) => LANG === "en" ? en : de;
+const LOC = () => LANG === "en" ? "en-GB" : "de-DE";
+function applyLang(){
+  document.documentElement.lang = LANG;
+  document.querySelectorAll("[data-en]").forEach(el => { if (el.dataset.de === undefined) el.dataset.de = el.innerHTML; el.innerHTML = LANG === "en" ? el.dataset.en : el.dataset.de; });
+  document.querySelectorAll("[data-en-ph]").forEach(el => { if (el.dataset.dePh === undefined) el.dataset.dePh = el.placeholder; el.placeholder = LANG === "en" ? el.dataset.enPh : el.dataset.dePh; });
+  document.querySelectorAll("[data-en-title]").forEach(el => { if (el.dataset.deTitle === undefined) el.dataset.deTitle = el.title; el.title = LANG === "en" ? el.dataset.enTitle : el.dataset.deTitle; });
+  $("langDe").className = LANG === "de" ? "primary" : ""; $("langEn").className = LANG === "en" ? "primary" : "";
+  if (!source) $("srcPath").textContent = T("– noch nichts gewählt –", "– nothing chosen yet –");
+  $("mTitle").textContent = T("Ordner auswählen", "Choose folder");
+  if (state) { cloudInfo(); render(); loadHistory(); if (source) preview(source); }
+}
+function useLang(l){ l = l === "en" ? "en" : "de"; if (l === LANG && document.documentElement.lang === l) return; LANG = l; try { localStorage.setItem("cobisLang", l); } catch(e){} applyLang(); }
+async function chooseLang(l){ try { await api("/api/lang", {lang: l}); } catch(e){} useLang(l); }
+const STATIONS = [
+  ["S1","Greifswalder Oie"],["S2","Mellum"],["S3","Geltinger Birk"],["S4","Helgoland"],["S5","Hallig Süderoog"],
+  ["S6","Fehmarn"],["S7","Dithmarscher Speicherkoog"],["S8","Amrum"],["S9","Borkum"],["S10","Spiekeroog"],
+  ["S11","Norderney"],["S12","Sylt Süd"],["S13","Skagen"],["S14","Nigehörn"],["S15","Darß"],["S16","Kap Arkona"],
+  ["S17","Hiddensee"],["S18","Kieler Ort"],["S19","Spülfelder Markgrafenheide"],["S20","Saaremaa"],
+  ["S21","St. Peter-Böhl"],["S22","Usedom"],["S23","Bottsand"],["S25","Trischen"],["S26","Husum"],["S32","Alfsee"],["TEST",T("Test (nur Entwicklung)", "Test (development only)")]
+];
+let state = null, source = "", modalFor = "", mCur = "", editing = false, skipSetup = false;
+const $ = id => document.getElementById(id);
+
+
+async function api(url, body) {
+  const opt = body === undefined ? {} : {method:"POST", headers:{"Content-Type":"application/json","X-CoBiS":"1"}, body:JSON.stringify(body)};
+  let r; try { r = await fetch(url, opt); } catch(e) { throw new Error(T("Keine Verbindung zum CoBiS-Sender – läuft das schwarze Fenster noch? Ggf. Programm neu starten.", "No connection to the CoBiS sender – is the black window still open? If not, restart the program.")); }
+  const j = await r.json();
+  if (!j.ok) throw new Error(j.error || T("Fehler", "Error")); return j.data;
+}
+function fmtBytes(b){ if(b>=1e12) return (b/1e12).toFixed(2)+" TB"; if(b>=1e9) return (b/1e9).toFixed(1)+" GB"; if(b>=1e6) return (b/1e6).toFixed(0)+" MB"; return Math.round(b/1e3)+" KB"; }
+function fmtEta(s){
+  if (s < 0) return T("Restzeit wird berechnet …", "Calculating remaining time …");
+  const h = Math.floor(s/3600), m = Math.round((s%3600)/60);
+  const end = new Date(Date.now()+s*1000);
+  const day = end.toDateString()===new Date().toDateString() ? T("heute", "today") : end.toLocaleDateString(LOC(),{weekday:"long"});
+  return (s < 60 ? T("gleich fertig", "almost done") : T("noch ca. ", "about ") + (h ? h+T(" Std "," h ")+m+T(" Min"," min") : m+T(" Min"," min")) + T("", " left")) + T(" · fertig ", " · done ") + day + T(" gegen ", " at ") + end.toLocaleTimeString(LOC(),{hour:"2-digit",minute:"2-digit"});
+}
+
+// fmtEnd: „fertig ca. heute 01:25“ für eine Restzeit in Sekunden
+function fmtEnd(sec){
+  const end = new Date(Date.now()+sec*1000);
+  const day = end.toDateString()===new Date().toDateString() ? T("heute", "today") : end.toLocaleDateString(LOC(),{weekday:"short"}).replace(".","");
+  return T("bis ca. ", "until approx. ") + day + " " + end.toLocaleTimeString(LOC(),{hour:"2-digit",minute:"2-digit"});
+}
+function fillStations(sel){
+  $("station").innerHTML = '<option value="">' + T("– bitte wählen –", "– please choose –") + '</option>' +
+    STATIONS.map(([c,n]) => `<option value="${c}|${n}" ${c===sel?"selected":""}>${c} · ${n}</option>`).join("");
+}
+function showSetup(){ editing = true; skipSetup = false; const c = state.config; fillStations(c.station_code); $("helper").value = c.helper||""; $("target").value = c.target_ok ? (c.target_dir||"") : "";
+  $("cloudCode").value = ""; cloudInfo(); render(); }
+function cloudInfo(){ const c = state.config||{};
+  $("cloudInfo").innerHTML = c.cloud_ok ? T("✓ Zugang eingerichtet (", "✓ Access set up (")+esc2(c.cloud_user)+T("). Nur bei einem neuen Code etwas einfügen.", "). Only paste something here if you got a new code.")
+    : T("Code komplett aus der E-Mail kopieren und einfügen.", "Copy the complete code from the e-mail and paste it here."); }
+async function testCloud(){
+  $("cloudInfo").textContent = T("Verbindung wird geprüft …", "Testing connection …");
+  try { await api("/api/cloud/test", {code: $("cloudCode").value}); $("cloudInfo").innerHTML = "<b style='color:var(--accent)'>" + T("✓ Verbindung zu CoBiS klappt.", "✓ Connection to CoBiS works.") + "</b>"; }
+  catch(e){ $("cloudInfo").innerHTML = "<b style='color:var(--bad)'>✗ "+esc2(e.message)+"</b>"; }
+}
+function cancelSetup(){ editing = false; skipSetup = true; $("setupErr").classList.add("hidden"); render(); }
+async function saveSetup(){
+  const v = $("station").value; $("setupErr").classList.add("hidden");
+  if (!v) { $("setupErr").textContent = T("Bitte eine Station auswählen.", "Please choose a station."); $("setupErr").classList.remove("hidden"); return; }
+  if (!$("target").value) { $("setupErr").textContent = T("Bitte die externe Festplatte auswählen.", "Please choose the external hard drive."); $("setupErr").classList.remove("hidden"); return; }
+  const cc = $("cloudCode").value.trim();
+  if (!cc && !(state.config||{}).cloud_ok) { $("setupErr").textContent = T("Bitte den Zugangscode von CoBiS einfügen.", "Please paste the access code from CoBiS."); $("setupErr").classList.remove("hidden"); return; }
+  const [code,name] = v.split("|");
+  try { await api("/api/config",{station_code:code, station_name:name, helper:$("helper").value, target_dir:$("target").value, cloud_code:cc}); editing=false; skipSetup=false; $("cloudCode").value=""; await poll(); if (source) preview(source); }
+  catch(e){ $("setupErr").textContent = e.message; $("setupErr").classList.remove("hidden"); }
+}
+
+async function browse(what){
+  const title = what === "target" ? T("Externe CoBiS-Festplatte auswählen", "Choose the external CoBiS hard drive") : T("SD-Karte auswählen (Laufwerk, z. B. SanDisk)", "Choose the SD card (drive, e.g. SanDisk)");
+  const p = await nativePick(title, what==="source" ? source : $(what).value);
+  if (p !== null) { if (p) setChosen(what, p); return; }
+  modalFor = what; $("mTitle").textContent = what==="target" ? T("Speicherort wählen", "Choose storage location") : T("Speicherkarte / Ordner mit Aufnahmen wählen", "Choose memory card / folder with recordings");
+  $("modal").classList.remove("hidden"); ls(what==="target" ? $("target").value : (source||"")); }
+function closeModal(){ $("modal").classList.add("hidden"); }
+async function ls(p){
+  try {
+    const d = await api("/api/ls?path="+encodeURIComponent(p||""));
+    mCur = d.path; $("mPath").value = d.path;
+    let html = d.path ? `<div onclick="ls('${esc(d.parent)}')">⬑ ${T("übergeordneter Ordner", "parent folder")}</div>` : "";
+    html += (d.dirs||[]).map(x => `<div onclick="ls('${esc(x.path)}')">📁 ${x.name.replace(/</g,"&lt;")}</div>`).join("");
+    if (!html) html = '<div class="muted">' + T("(keine Unterordner)", "(no subfolders)") + '</div>';
+    $("mList").innerHTML = html;
+    $("mInfo").textContent = d.path ? (d.wavs ? d.wavs+T(" WAV-Dateien direkt in diesem Ordner", " WAV files directly in this folder") : T("Keine WAV-Dateien direkt in diesem Ordner (Unterordner werden mit durchsucht).", "No WAV files directly in this folder (subfolders are searched too).")) : T("Laufwerk auswählen", "Choose a drive");
+  } catch(e){ $("mInfo").textContent = e.message; }
+}
+function esc(s){ return (s||"").replace(/\\/g,"\\\\").replace(/'/g,"\\'"); }
+function setChosen(what, p){
+  if (what === "target" || what === "transfer") $(what).value = p; else { source = p; $("srcPath").textContent = p; $("startBtn").disabled = true; $("srcInfo").innerHTML = T("Karte wird geprüft …", "Checking card …"); preview(p); }
+}
+async function preview(p){
+  try {
+    const d = await api("/api/preview?path="+encodeURIComponent(p));
+    ["summaries","diags","configs","recorders","warnings"].forEach(k => d[k] = d[k] || []);
+    let pre = "";
+    if (d.source && d.source !== p) { source = d.source; $("srcPath").textContent = d.source;
+      pre = `<div class="muted">${T("Es wird die ganze Karte", "The whole card")} <b>${esc2(d.source)}</b> ${T("verwendet (inkl. Logdateien).", "is used (including log files).")}</div>`; }
+    let h = d.wavs ? `<b>${d.wavs} ${T("Aufnahmen", "recordings")}</b>${d.flacs? T(" (davon ", " (")+d.flacs+T(" bereits FLAC)", " already FLAC)"):""} · ${fmtBytes(d.bytes)}${d.first? ", "+d.first+T(" bis ", " to ")+d.last:""} · ${T("Rekorder", "Recorder")}: ${esc2((d.recorders||[]).join(", "))}<br>`
+        + `${T("Logdateien", "Log files")}: ${d.summaries.length} Summary${d.diags.length? ", <b>"+d.diags.length+T(" Diagnosedatei(en)</b> (Hinweis auf Neustarts)", " diagnostic file(s)</b> (sign of restarts)"):""}${d.configs.length? T(", Konfiguration", ", configuration"):""}` : "";
+    (d.warnings||[]).forEach(w => h += `<div class="error" style="margin-top:8px">${esc2(w)}</div>`);
+    const sug = d.suggest && STATIONS.find(x => x[0] === d.suggest);
+    if (sug) h += `<button class="primary" style="margin-top:8px" onclick="switchStation('${sug[0]}')">${T("Station auf", "Switch station to")} ${sug[0]} · ${esc2(sug[1])}${T(" umstellen", "")}</button>`;
+    // mehrere Stationen: erkannte Station anzeigen oder kurz nachfragen
+    const mine = (state.config && state.config.stations) || [];
+    cardStation = ""; needStation = false;
+    if (mine.length > 1 && d.wavs) {
+      if (d.station && !d.choose) {
+        const m = mine.find(x => x.code === d.station); cardStation = d.station;
+        h += `<div style="margin-top:8px">Station: <b>${esc2(d.station)}${m? " · "+esc2(m.name):""}</b> <span class="muted">${T("(aus dem Dateinamen erkannt)", "(recognised from the file names)")}</span></div>`;
+      } else {
+        needStation = true;
+        h += `<div style="margin-top:8px"><b>${T("Von welcher Station ist die Karte?", "Which station is the card from?")}</b><br>` + mine.map(x =>
+          `<label style="display:inline-block;margin:6px 14px 0 0;font-weight:normal"><input type="radio" name="cardSt" value="${esc2(x.code)}"> ${esc2(x.code)} · ${esc2(x.name)}</label>`).join("") + `</div>`;
+      }
+    }
+    $("srcInfo").innerHTML = pre + h; $("startBtn").disabled = !d.wavs || needStation;
+    $("srcInfo").querySelectorAll("input[name=cardSt]").forEach(r => r.onchange = () => { cardStation = r.value; $("startBtn").disabled = false; });
+  } catch(e){ $("srcInfo").textContent = e.message; }
+}
+const esc2 = s => String(s??"").replace(/[&<>]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
+function choose(){ const p = $("mPath").value.trim(); if (!p) return; setChosen(modalFor, p); closeModal(); }
+async function nativePick(title, start){
+  // Öffnet das normale Auswahlfenster des Betriebssystems. null = nicht verfügbar → Ersatz-Dialog.
+  try { const d = await api("/api/pickdir", {Title:title, Start:start||""}); return d.path; } catch(e){ return null; }
+}
+
+async function start(){
+  $("startErr").classList.add("hidden");
+  try { await api("/api/start",{source, station: cardStation}); await poll(); }
+  catch(e){ $("startErr").textContent = e.message; $("startErr").classList.remove("hidden"); }
+}
+async function switchStation(code){
+  const st = STATIONS.find(x => x[0] === code); const c = state.config;
+  try { await api("/api/config", {station_code:st[0], station_name:st[1], helper:c.helper, target_dir:c.target_dir}); await poll(); if (source) preview(source); }
+  catch(e){ alert(e.message); }
+}
+async function ackRc(id){ await api("/api/receipt/ack", {ID:id}); poll(); }
+async function loadHistory(){
+  try {
+    const list = await api("/api/history");
+    $("histBox").classList.toggle("hidden", !list.length);
+    $("newTitle").textContent = list.length ? T("Neue SD-Karte übertragen", "Transfer a new SD card") : T("SD-Karte wählen", "Choose SD card");
+    const cfgTr = state && state.config && state.config.cloud_ok;
+    $("histList").innerHTML = list.slice(0,6).map(h => {
+      const of = T(" von ", " of ");
+      const conv = h.umgewandelt ? "✓" : `${h.dateien_fertig}${of}${h.dateien_gesamt||"?"}`;
+      const up = h.uebertragung ? (h.hochgeladen>=h.hochzuladen && h.hochzuladen ? "✓" : `${h.hochgeladen}${of}${h.hochzuladen}`) : "–";
+      const rc = h.quittung ? "✓ "+esc2(h.quittung.empfangen) : (h.uebertragung && h.umgewandelt ? T("wartet", "waiting") : "–");
+      let btn = "";
+      if (h.aktiv) btn = '<span class="muted">' + T("läuft gerade", "running now") + '</span>';
+      else if (h.festplatte_fehlt) btn = '<span class="muted">' + T("⚠ Festplatte nicht angeschlossen.", "⚠ Hard drive not connected.") + '</span>';
+      else if (!h.umgewandelt) btn = h.quelle_da ? `<button class="primary" data-src="${esc2(h.quelle).replace(/"/g,"&quot;")}" data-st="${esc2(h.station_code)}">${T("▶ Weiter umwandeln", "▶ Continue converting")}</button>`
+                                               : `<span class="muted">${T("Zum Fortsetzen die Karte wieder einstecken und unten wählen.", "To continue, insert the card again and choose it below.")}</span>`;
+      else if ((h.uebertragung && h.hochgeladen < h.hochzuladen) || (!h.uebertragung && cfgTr)) btn = `<button class="primary" data-tr="${h.id}">${T("☁ Hochladen fortsetzen", "☁ Continue upload")}</button>`;
+      const x = h.aktiv ? "" : `<button class="xbtn" title="${T("Aus der Liste entfernen (die Daten bleiben erhalten)", "Remove from the list (the data is kept)")}" data-hide="${h.id}">✕</button>`;
+      return `<div class="banner" style="background:#f6f8f7;border-color:var(--line);position:relative">${x}<b>${esc2(h.station||h.name)}</b> <span class="muted">${esc2(h.zeitraum)} · ${T("gestartet", "started")} ${esc2(h.gestartet)}</span><br>
+        <span style="font-size:14px">${T("Umwandeln", "Convert")}: <b>${conv}</b> · ${T("Hochladen", "Upload")}: <b>${up}</b> · ${T("Bei CoBiS", "At CoBiS")}: <b>${rc}</b></span>
+        ${btn? '<div style="margin-top:6px">'+btn+'</div>':""}</div>`;
+    }).join("");
+    $("histList").querySelectorAll("button[data-src]").forEach(b => b.onclick = () => resumeConv(b.dataset.src, b.dataset.st));
+    $("histList").querySelectorAll("button[data-tr]").forEach(b => b.onclick = () => resumeTr(b.dataset.tr));
+    $("histList").querySelectorAll("button[data-hide]").forEach(b => b.onclick = async () => { try { await api("/api/history/hide", {ID:b.dataset.hide}); loadHistory(); } catch(e){ alert(e.message); } });
+  } catch(e) {}
+}
+async function resumeConv(src, st){ try { await api("/api/start", {source: src, station: st||""}); resetLocal=false; await poll(); } catch(e){ alert(e.message); } }
+let cardStation = "", needStation = false;
+async function resumeTr(id){ try { await api("/api/resume-transfer", {ID:id}); resetLocal=false; await poll(); } catch(e){ alert(e.message); } }
+async function stopJob(){ await api("/api/stop",{}); }
+function reset(){ setTimeout(loadHistory, 50); source=""; $("srcPath").textContent=T("– noch nichts gewählt –", "– nothing chosen yet –"); $("srcInfo").textContent=""; $("startBtn").disabled=true; state.job.phase="idle"; resetLocal=true; render(); }
+let resetLocal = false;
+
+function render(){
+  if (!state) return;
+  const c = state.config, j = state.job;
+  $("ver").textContent = state.version; $("upd").textContent = state.update || "";
+  if (window._ver && window._ver !== state.version) location.reload(); window._ver = state.version;
+  $("hdrStation").textContent = (c.stations||[]).length > 1 ? c.stations.map(x => x.code).join(" · ") : (c.station_code ? c.station_code+" · "+c.station_name : "");
+  $("hdrEdit").classList.toggle("hidden", !c.station_code);
+  const active = ["scan","convert"].includes(j.phase) || (!resetLocal && ["done","stopped","error"].includes(j.phase) && j.source);
+  const needSetup = (!c.station_code || !c.cloud_ok || !c.target_dir || editing) && !skipSetup;
+  $("diskHint").classList.toggle("hidden", !!c.target_ok);
+  $("diskHint").textContent = c.target_dir ? T("Die bisher gewählte Festplatte (", "The hard drive chosen so far (") + c.target_dir + T(") ist gerade nicht angeschlossen. Bitte anschließen – oder oben rechts unter „Einstellungen“ eine andere wählen.", ") is not connected right now. Please connect it – or choose another one under “Settings” at the top right.")
+                                           : T("Noch keine externe Festplatte gewählt. Bitte anschließen und oben rechts unter „Einstellungen“ auswählen.", "No external hard drive chosen yet. Please connect it and choose it under “Settings” at the top right.");
+  const pre = !!c.preset && !!c.station_code && !!c.cloud_ok;
+  $("presetInfo").classList.toggle("hidden", !pre); $("setupIntro").classList.toggle("hidden", pre);
+  $("stationBox").classList.toggle("hidden", pre); $("cloudBox").classList.toggle("hidden", pre);
+  if (pre) $("presetStation").textContent = (c.stations||[]).length > 1 ? c.stations_label : c.station_code + " · " + c.station_name;
+  $("setup").classList.toggle("hidden", !needSetup);
+  if (needSetup && !editing) { if (!$("station").options.length) fillStations(c.station_code||""); if (!$("target").value && c.target_ok) $("target").value = c.target_dir||""; cloudInfo(); }
+  $("pick").classList.toggle("hidden", needSetup || active);
+  $("run").classList.toggle("hidden", needSetup || !active);
+
+  const rcs = state.receipts || [];
+  $("rcList").innerHTML = rcs.map(r => `<div class="banner" style="background:#dff1ea;border-color:#9fd3bf;color:#14513f">✅ <b>${esc2(r.quittung.station||r.name)}</b>${r.quittung.zeitraum? " ("+esc2(r.quittung.zeitraum)+")":""}: ${T("alle Daten sind bei CoBiS angekommen", "all data has arrived at CoBiS")} (${esc2(r.quittung.empfangen)}). ${T("SD-Karte und externe Festplatte dürfen formatiert werden.", "The SD card and the external hard drive may be formatted.")}
+    <button style="margin-left:8px;padding:4px 10px" onclick="ackRc('${esc2(r.id)}')">OK</button></div>`).join("");
+  const open = (state.open||[]);
+  $("resumeBanner").classList.add("hidden"); // ersetzt durch „Bisherige Übertragungen“
+
+  if (active) {
+    const pA = j.total_bytes ? Math.min(100, 100*j.done_bytes/j.total_bytes) : 0;
+    const est = j.flac_est_bytes || 0, convDone = pA >= 100;
+    const pB = (j.transfer && est) ? Math.min(100, 100*j.transfer_bytes/est) : 0;
+    const allDone = j.phase==="done" && (!j.transfer || j.transfer_bytes >= (j.transfer_total_bytes||0));
+    const pct = allDone ? 100 : (j.transfer ? Math.min(pB, pA) : pA);
+    $("fillA").style.width = pA.toFixed(1)+"%"; $("fillB").style.width = (j.transfer ? pB : pA).toFixed(1)+"%";
+    $("pct").textContent = Math.floor(pct)+" %";
+    const running0 = ["scan","convert"].includes(j.phase);
+    let eta = -1;
+    if (running0) { eta = j.transfer ? ((j.conv_eta>=0 && j.up_eta>=0) ? Math.max(j.conv_eta, j.up_eta) : -1) : j.conv_eta; }
+    $("eta").textContent = running0 && j.phase==="convert" ? fmtEta(eta) : "";
+    const verb = j.mode==="flac" ? T("Prüfen", "Check") : T("Umwandeln", "Convert");
+    $("lgA").textContent = verb;
+    $("lnA").innerHTML = convDone ? "<b>" + T("✓ fertig", "✓ done") + "</b> · "+j.total_files+T(" Dateien auf der Festplatte", " files on the hard drive")
+      : `<b>${Math.floor(pA)} %</b> · ${j.done_files}${T(" von ", " of ")}${j.total_files} ${T("Dateien", "files")} (${fmtBytes(j.total_bytes)})`
+        + (j.conv_rate_mbs ? ` · ${j.conv_rate_mbs.toFixed(0)} MB/s` : "") + (running0 && j.conv_eta>0 ? " · "+fmtEnd(j.conv_eta) : "");
+    $("lnBwrap").classList.toggle("hidden", !j.transfer);
+    const upDone = allDone || (convDone && j.transfer_total_bytes && j.transfer_bytes >= j.transfer_total_bytes);
+    $("lnB").innerHTML = upDone ? "<b>" + T("✓ fertig", "✓ done") + "</b>"
+      : `<b>${Math.floor(pB)} %</b> · ${fmtBytes(j.transfer_bytes)}${T(" von ", " of ")}${convDone ? "" : T("ca. ", "approx. ")}${est ? fmtBytes(est) : "?"}`
+        + (j.up_rate_mbs ? ` · ${j.up_rate_mbs >= 10 ? j.up_rate_mbs.toFixed(0) : j.up_rate_mbs.toFixed(1)} MB/s` : "") + (running0 && j.up_eta>0 ? " · "+fmtEnd(j.up_eta) : "");
+    let hint = "";
+    if (running0 && j.transfer && !convDone) hint = j.mode==="flac" ? T("Fertige Dateien werden schon während des Prüfens hochgeladen.", "Finished files are uploaded while checking is still running.")
+                                                                    : T("Fertige Dateien werden schon während des Umwandelns hochgeladen.", "Finished files are uploaded while conversion is still running.");
+    if (running0 && j.transfer && j.engpass==="hochladen") hint += T(" Die Gesamtdauer bestimmt dein Internet-Upload.", " The total time depends on your internet upload.");
+    if (running0 && j.transfer && j.engpass==="umwandeln" && !convDone) hint += T(" Die Gesamtdauer bestimmt die Umwandlung.", " The total time depends on the conversion.");
+    $("slowHint").textContent = hint;
+    const conv = j.transfer ? (j.stage==="transfer" ? T("Wird zu CoBiS hochgeladen …", "Uploading to CoBiS …") : T("Wird umgewandelt und hochgeladen …", "Converting and uploading …")) : (j.mode==="flac" ? T("FLAC-Dateien werden geprüft …", "Checking FLAC files …") : T("Wird umgewandelt …", "Converting …"));
+    $("runTitle").textContent = {scan:T("Karte wird durchsucht …", "Searching card …"), convert:conv, done:T("Fertig ✓", "Done ✓"), stopped:T("Angehalten", "Paused"), error:T("Es ist ein Problem aufgetreten", "A problem occurred")}[j.phase] || "";
+    $("stepConv").textContent = j.transfer ? "2 · "+verb+T(" & Hochladen", " & upload") : "2 · "+verb;
+    const msg = j.message || "";
+    $("runMsg").textContent = (!running0 || !j.transfer || /unterbrochen|Versuch|Fortsetzung|fortgesetzt|interrupted|try|Resum/.test(msg)) ? msg : "";
+    $("sRep").textContent = j.repaired; $("sBad").textContent = j.unusable + (j.errors? " (+"+j.errors+T(" Fehler)", " errors)"):"");
+    $("sFirst").textContent = j.first_file_date||"–"; $("sLast").textContent = j.last_file_date||"–";
+    $("cur").textContent = (j.current&&j.current.length) ? T("Gerade: ", "Now: ")+j.current.join(", ") : "";
+    const notes = j.notes||[];
+    $("notesBox").classList.toggle("hidden", !notes.length); $("nCount").textContent = notes.length;
+    $("notes").innerHTML = notes.slice().reverse().map(n=>"<li>"+n.replace(/</g,"&lt;")+"</li>").join("");
+    const running = ["scan","convert"].includes(j.phase);
+    $("stopBtn").classList.toggle("hidden", !running);
+    $("openBtn").classList.toggle("hidden", !j.session_dir);
+    const canResume = (j.phase==="stopped" || j.phase==="error") && j.source;
+    $("resumeBtn").classList.toggle("hidden", !canResume);
+    $("againBtn").classList.toggle("hidden", running);
+    $("againBtn").className = canResume ? "" : "primary"; $("againBtn").classList.toggle("hidden", running);
+    $("runHint").classList.toggle("hidden", !running);
+    $("runErr").classList.toggle("hidden", j.phase!=="error"); if (j.phase==="error") $("runErr").textContent = j.message;
+    $("stepConv").className = allDone ? "done" : "on";
+    const rc = j.quittung;
+    $("stepRc").className = rc ? "done" : (allDone ? "on" : "");
+    $("rcWait").classList.toggle("hidden", !(allDone && j.transfer && !rc));
+    $("rcOk").classList.toggle("hidden", !rc);
+    if (rc) $("rcOk").innerHTML = `✅ <b>${T("Alle Daten sind bei CoBiS angekommen", "All data has arrived at CoBiS")}</b> (${esc2(rc.empfangen)}, ${rc.dateien} ${T("Dateien", "files")}).<br>${T("SD-Karte und Festplatte dürfen jetzt formatiert werden. Danke!", "The SD card and the hard drive may now be formatted. Thank you!")}`;
+    document.title = running ? Math.floor(pct)+" % · CoBiS-Sender" : "CoBiS-Sender";
+  }
+}
+async function poll(){ try { state = await api("/api/state"); if (state.config && state.config.lang && state.config.lang !== LANG) useLang(state.config.lang); if (["scan","convert"].includes(state.job.phase)) resetLocal=false; render(); } catch(e) {} }
+applyLang();
+setInterval(poll, 1000); poll();
+setInterval(() => { if (!$("pick").classList.contains("hidden")) loadHistory(); }, 5000); setTimeout(loadHistory, 600);
+
+// ---- Anleitung (Rundgang) ----
+const TOUR = () => [
+  {t:T("Willkommen!", "Welcome!"), h:T("So schickst du die Aufnahmen deiner Station zu CoBiS – in wenigen Klicks.", "This is how you send your station's recordings to CoBiS – in a few clicks.")},
+  {el:"setup", t:T("Einmalig: Festplatte", "Once: hard drive"), h:T("Externe Festplatte anschließen, auswählen, „Speichern“.", "Connect the external hard drive, choose it, click “Save”.")},
+  {el:"pick", t:T("1 · SD-Karte wählen", "1 · Choose SD card"), h:T("Karte einstecken, „Karte wählen …“, Laufwerk auswählen.", "Insert the card, click “Choose card …”, select the drive.")},
+  {el:"startBtn", t:"2 · Start", h:T("Anzahl und Zeitraum prüfen, dann „Start“.", "Check the number and the period, then click “Start”.")},
+  {el:"run", t:T("3 · Umwandeln & Hochladen", "3 · Convert & upload"), h:T("Läuft von selbst, ggf. über Stunden. Fenster offen lassen. Anhalten oder Ausschalten geht jederzeit – es geht danach weiter.", "Runs by itself, possibly for hours. Keep the window open. You can pause or switch off at any time – it continues afterwards.")},
+  {t:T("4 · Bei CoBiS angekommen", "4 · Arrived at CoBiS"), h:T("Erst bei der grünen Meldung „Alle Daten sind bei CoBiS angekommen“ SD-Karte und Festplatte formatieren.", "Only format the SD card and the hard drive after the green message “All data has arrived at CoBiS”.")},
+  {el:"histBox", t:T("Bisherige Übertragungen", "Previous transfers"), h:T("Stand früherer Übertragungen, hier auch fortsetzen. ✕ entfernt nur den Eintrag.", "Status of earlier transfers, you can also continue them here. ✕ only removes the entry.")},
+  {t:T("Probleme?", "Problems?"), h:T("Screenshot an CoBiS schicken. Danke fürs Mithelfen!", "Send a screenshot to CoBiS. Thanks for helping!")}
+];
+let tourI = 0, tourEl = null;
+function tourVisible(st){ if (!st.el) return true; const e = $(st.el); return e && !e.closest(".hidden") && e.offsetParent !== null; }
+function tourShow(){
+  if (tourEl) { tourEl.classList.remove("tourHi"); tourEl = null; }
+  const tour = TOUR(), st = tour[tourI];
+  $("tourNo").textContent = T("Schritt ", "Step ") + (tourI+1) + T(" von ", " of ") + tour.length;
+  $("tourTitle").textContent = st.t; $("tourText").innerHTML = st.h;
+  $("tourBack").disabled = tourI === 0;
+  $("tourNext").textContent = tourI === tour.length-1 ? T("Fertig", "Done") : T("Weiter", "Next");
+  if (st.el && tourVisible(st)) { tourEl = $(st.el); tourEl.classList.add("tourHi"); tourEl.scrollIntoView({block:"center", behavior:"smooth"}); }
+}
+function tourStart(){ tourI = 0; $("tour").classList.remove("hidden"); tourShow(); }
+function tourGo(d){ const n = tourI + d; if (n >= TOUR().length) return tourEnd(); if (n < 0) return; tourI = n; tourShow(); }
+function tourEnd(){ if (tourEl) tourEl.classList.remove("tourHi"); tourEl = null; $("tour").classList.add("hidden"); try { localStorage.setItem("cobisTourDone","1"); } catch(e){} }
+</script>
+</body>
+</html>

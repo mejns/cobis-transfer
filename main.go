@@ -1,0 +1,548 @@
+package main
+
+// CoBiS-Sender (Helfer-App) und CoBiS-Empfänger
+// Startet einen kleinen Webserver nur auf diesem Rechner (127.0.0.1) und öffnet
+// die Bedienoberfläche im Standardbrowser. Keine Installation nötig.
+
+import (
+	"embed"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+)
+
+const appVersion = "0.9.2"
+const (
+	portHelper   = 47831
+	portReceiver = 47832
+	portObserver = 47833
+)
+
+// receiverMode: Empfänger (Ralph), wenn die Programmdatei „Empfaenger“ im Namen trägt
+// oder mit --empfaenger gestartet wird.
+func receiverMode() bool {
+	for _, a := range os.Args[1:] {
+		if strings.Contains(strings.ToLower(a), "empf") {
+			return true
+		}
+	}
+	n := strings.ToLower(filepath.Base(os.Args[0]))
+	return strings.Contains(n, "empf")
+}
+
+//go:embed ui/*
+var uiFS embed.FS
+
+func main() {
+	initAppDir()
+	if len(os.Args) > 1 && os.Args[1] == "--paket" {
+		os.Exit(runPackageCLI())
+	}
+	isRecv := receiverMode()
+	observer = observerByName()
+	if observer {
+		isRecv = true
+	}
+	if handlePreset(&isRecv) {
+		return
+	}
+	ensureIcon(isRecv)
+	port, page, title := portHelper, "ui/index.html", "CoBiS-Sender"
+	if isRecv {
+		port, page, title = portReceiver, "ui/empfaenger.html", "CoBiS-Empfänger"
+	}
+	if observer {
+		port, title = portObserver, "CoBiS-Beobachter"
+	}
+	addr := fmt.Sprintf("127.0.0.1:%d", port)
+	url := "http://" + addr + "/"
+
+	ln, err := net.Listen("tcp", addr)
+	updated := os.Getenv("COBIS_UPDATED") == "1"
+	if err != nil && updated { // altes Programm beendet sich gerade nach dem Update
+		for i := 0; i < 60 && err != nil; i++ {
+			time.Sleep(250 * time.Millisecond)
+			ln, err = net.Listen("tcp", addr)
+		}
+	}
+	if err != nil && takeOver(addr, presetApplied || os.Getenv("COBIS_INSTALLED") == "1") {
+		// ältere Version wurde beendet – Port erneut versuchen
+		for i := 0; i < 20 && err != nil; i++ {
+			time.Sleep(250 * time.Millisecond)
+			ln, err = net.Listen("tcp", addr)
+		}
+	}
+	if err != nil {
+		// Läuft schon – nur das Fenster öffnen.
+		fmt.Println(title, "läuft bereits. Öffne", url)
+		openURL(url)
+		time.Sleep(time.Second)
+		return
+	}
+	logf("Start %s Version %s", title, appVersion)
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		b, _ := uiFS.ReadFile(page)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Write(b)
+	})
+	for _, img := range []string{"logo.png", "favicon.png"} {
+		name := img
+		mux.HandleFunc("/"+name, func(w http.ResponseWriter, r *http.Request) {
+			b, _ := uiFS.ReadFile("ui/" + name)
+			w.Header().Set("Content-Type", "image/png")
+			w.Write(b)
+		})
+	}
+	mux.HandleFunc("/api/pickdir", func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ Title, Start string }
+		json.NewDecoder(r.Body).Decode(&req)
+		p, err := pickDir(req.Title, req.Start)
+		if err != nil {
+			logf("Auswahlfenster: %v", err)
+			errJSON(w, fmt.Errorf("%s", tr("Auswahlfenster nicht verfügbar", "selection window not available")))
+			return
+		}
+		okJSON(w, map[string]string{"path": p})
+	})
+	mux.HandleFunc("/api/preview", apiPreview)
+	mux.HandleFunc("/api/receipt/ack", func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ ID string }
+		json.NewDecoder(r.Body).Decode(&req)
+		ackReceipt(req.ID)
+		okJSON(w, nil)
+	})
+	mux.HandleFunc("/api/history", apiHistory)
+	mux.HandleFunc("/api/history/hide", func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ ID string }
+		json.NewDecoder(r.Body).Decode(&req)
+		if st := job.Status(); st.SessionID == req.ID && job.Running() {
+			errJSON(w, fmt.Errorf("%s", tr("diese Übertragung läuft gerade", "this transfer is running right now")))
+			return
+		}
+		hideSession(req.ID)
+		okJSON(w, nil)
+	})
+	mux.HandleFunc("/api/resume-transfer", apiResumeTransfer)
+	mux.HandleFunc("/api/state", apiState)
+	mux.HandleFunc("/api/config", apiConfig)
+	mux.HandleFunc("/api/lang", apiLang)
+	mux.HandleFunc("/api/cloud/test", apiCloudTest)
+	mux.HandleFunc("/api/ls", apiLs)
+	mux.HandleFunc("/api/start", apiStart)
+	mux.HandleFunc("/api/stop", func(w http.ResponseWriter, r *http.Request) { job.Stop(); okJSON(w, nil) })
+	mux.HandleFunc("/api/open", func(w http.ResponseWriter, r *http.Request) {
+		if d := job.Status().SessionDir; d != "" {
+			openFolder(d)
+		}
+		okJSON(w, nil)
+	})
+	mux.HandleFunc("/api/quit", func(w http.ResponseWriter, r *http.Request) {
+		job.Stop()
+		okJSON(w, nil)
+		go func() { time.Sleep(1500 * time.Millisecond); os.Exit(0) }()
+	})
+
+	if isRecv {
+		mux.HandleFunc("/api/recv/state", func(w http.ResponseWriter, r *http.Request) {
+			snap := recv.Snapshot()
+			rc := loadRecvConfig()
+			snap["config"] = map[string]any{"platte1": rc.Disk1, "platte2": rc.Disk2, "cloud_ok": !rc.Cloud.Empty(), "cloud_host": hostOf(rc.Cloud.URL), "cloud_user": rc.Cloud.User}
+			snap["version"] = appVersion
+			snap["update"] = updateStatus()
+			okJSON(w, snap)
+		})
+		mux.HandleFunc("/api/recv/config", func(w http.ResponseWriter, r *http.Request) {
+			var req struct {
+				RecvConfig
+				CloudCode string `json:"cloud_code"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				errJSON(w, err)
+				return
+			}
+			old := loadRecvConfig()
+			c := req.RecvConfig
+			c.Cloud, c.InboxDir = old.Cloud, old.InboxDir
+			if code := strings.TrimSpace(req.CloudCode); code != "" {
+				a, err := parseCode(code)
+				if err != nil {
+					errJSON(w, err)
+					return
+				}
+				c.Cloud = a
+			}
+			c.Disk1, c.Disk2 = strings.TrimSpace(c.Disk1), strings.TrimSpace(c.Disk2)
+			if c.Disk1 != "" && c.Disk2 != "" && (filepath.Clean(c.Disk1) == filepath.Clean(c.Disk2) || sameDisk(c.Disk1, c.Disk2)) {
+				errJSON(w, fmt.Errorf("Platte 1 und 2 liegen auf derselben Festplatte – das ist kein Backup. Wähl für Platte 2 eine andere (oder lass sie leer)"))
+				return
+			}
+			if err := saveRecvConfig(c); err != nil {
+				errJSON(w, err)
+				return
+			}
+			go recv.scanOnce()
+			okJSON(w, nil)
+		})
+		mux.HandleFunc("/api/recv/decide", func(w http.ResponseWriter, r *http.Request) {
+			var req struct {
+				ID     string `json:"id"`
+				Action string `json:"action"`
+				All    bool   `json:"all"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				errJSON(w, err)
+				return
+			}
+			if req.Action != "keep2" && req.Action != "overwrite" && req.Action != "discard" {
+				errJSON(w, fmt.Errorf("unbekannte Entscheidung"))
+				return
+			}
+			recv.decide(req.ID, req.Action, req.All)
+			okJSON(w, nil)
+		})
+		mux.HandleFunc("/api/recv/openfolder", func(w http.ResponseWriter, r *http.Request) {
+			var req struct{ Path string }
+			json.NewDecoder(r.Body).Decode(&req)
+			if req.Path != "" {
+				openFolder(req.Path)
+			}
+			okJSON(w, nil)
+		})
+		go recv.Loop()
+	}
+
+	fmt.Println("==============================================")
+	fmt.Println(" " + title + " " + appVersion)
+	fmt.Println(" Die Bedienung läuft im Browser:")
+	fmt.Println(" ", url)
+	fmt.Println(" Dieses Fenster bitte offen lassen, solange")
+	fmt.Println(" umgewandelt wird. Zum Beenden: Fenster schließen.")
+	fmt.Println("==============================================")
+	if !updated {
+		go func() { time.Sleep(400 * time.Millisecond); openURL(url) }()
+	}
+	go updateLoop()
+	if err := http.Serve(ln, guard(mux)); err != nil {
+		logf("Server beendet: %v", err)
+	}
+}
+
+// guard: nur Zugriffe vom eigenen Rechner/Browserfenster zulassen.
+func guard(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host := r.Host
+		if !(strings.HasPrefix(host, "127.0.0.1:") || strings.HasPrefix(host, "localhost:")) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		if r.Method != http.MethodGet && r.Header.Get("X-CoBiS") != "1" {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		h.ServeHTTP(w, r)
+	})
+}
+
+func okJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{"ok": true, "data": v})
+}
+
+func errJSON(w http.ResponseWriter, err error) {
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": err.Error()})
+}
+
+func apiState(w http.ResponseWriter, r *http.Request) {
+	js := job.Status()
+	if js.TrDir != "" {
+		js.Receipt = readReceipt(js.TrDir)
+	}
+	okJSON(w, map[string]any{
+		"version":  appVersion,
+		"config":   publicConfig(loadConfig()),
+		"job":      js,
+		"open":     openSessions(),
+		"receipts": receipts(),
+		"update":   updateStatus(),
+	})
+}
+
+func apiConfig(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		okJSON(w, publicConfig(loadConfig()))
+		return
+	}
+	var req struct {
+		Config
+		CloudCode string `json:"cloud_code"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		errJSON(w, err)
+		return
+	}
+	c := req.Config
+	old := loadConfig()
+	c.Cloud, c.Preset, c.Stations, c.Lang = old.Cloud, old.Preset, old.Stations, old.Lang
+	if code := strings.TrimSpace(req.CloudCode); code != "" {
+		a, err := parseCode(code)
+		if err != nil {
+			errJSON(w, err)
+			return
+		}
+		c.Cloud = a
+	}
+	c.StationCode = strings.TrimSpace(c.StationCode)
+	c.StationName = strings.TrimSpace(c.StationName)
+	c.TargetDir = strings.TrimSpace(c.TargetDir)
+	if c.multi() {
+		if c.StationCode == "" {
+			c.StationCode = old.StationCode
+		}
+		var err error
+		if c, err = c.withStation(c.StationCode); err != nil {
+			errJSON(w, err)
+			return
+		}
+	}
+	if c.StationCode == "" {
+		errJSON(w, fmt.Errorf("%s", tr("bitte eine Station auswählen", "please choose a station")))
+		return
+	}
+	if c.TargetDir == "" {
+		errJSON(w, fmt.Errorf("%s", tr("bitte die externe Festplatte auswählen", "please choose the external hard drive")))
+		return
+	}
+	if c.Cloud.Empty() {
+		errJSON(w, fmt.Errorf("%s", tr("bitte den Zugangscode von CoBiS einfügen", "please paste the access code from CoBiS")))
+		return
+	}
+	c.TransferDir = ""
+	if filepath.Dir(filepath.Clean(c.TargetDir)) == filepath.Clean(c.TargetDir) {
+		c.TargetDir = filepath.Join(c.TargetDir, "CoBiS-Daten") // Laufwerkswurzel → Unterordner
+	}
+	if err := saveConfig(c); err != nil {
+		errJSON(w, err)
+		return
+	}
+	okJSON(w, publicConfig(c))
+}
+
+func apiStart(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Source  string `json:"source"`
+		Station string `json:"station"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		errJSON(w, err)
+		return
+	}
+	src := normalizeSource(filepath.Clean(strings.Trim(strings.TrimSpace(req.Source), `"`)))
+	cfg := loadConfig()
+	if cfg.multi() {
+		// Station: ausdrücklich gewählt → begonnene Übertragung dieser Karte → Kürzel im Dateinamen
+		code := strings.ToUpper(strings.TrimSpace(req.Station))
+		if code == "" {
+			code = sessionStationForSource(src)
+		}
+		if code == "" {
+			if wavs, _, err := scanSource(src); err == nil {
+				if ks := cardStations(recordersOf(wavs)); len(ks) == 1 {
+					code = ks[0]
+				}
+			}
+		}
+		if code == "" {
+			errJSON(w, fmt.Errorf("%s", tr("bitte wähle, von welcher Station die Karte ist", "please choose which station the card is from")))
+			return
+		}
+		nc, err := cfg.withStation(code)
+		if err != nil {
+			errJSON(w, err)
+			return
+		}
+		if nc.StationCode != cfg.StationCode { // als zuletzt benutzte Station merken
+			cfgMu.Lock()
+			writeJSON(filepath.Join(appDir, "config.json"), nc)
+			cfgMu.Unlock()
+		}
+		cfg = nc
+	}
+	if tgt, err := filepath.Abs(cfg.TargetDir); err == nil {
+		if s, err := filepath.Abs(src); err == nil && strings.HasPrefix(strings.ToLower(tgt), strings.ToLower(s)) {
+			errJSON(w, fmt.Errorf("%s", tr("der Zielordner darf nicht auf der Speicherkarte liegen", "the target folder must not be on the memory card")))
+			return
+		}
+	}
+	if err := job.Start(src, cfg); err != nil {
+		errJSON(w, err)
+		return
+	}
+	okJSON(w, nil)
+}
+
+type dirEntry struct {
+	Name string `json:"name"`
+	Path string `json:"path"`
+}
+
+// apiLs: einfacher Ordner-Browser (der Browser selbst darf keine Pfade liefern).
+func apiLs(w http.ResponseWriter, r *http.Request) {
+	p := r.URL.Query().Get("path")
+	if p == "" {
+		var out []dirEntry
+		for _, rt := range roots() {
+			out = append(out, dirEntry{Name: rt, Path: rt})
+		}
+		okJSON(w, map[string]any{"path": "", "parent": "", "dirs": out, "wavs": 0})
+		return
+	}
+	ents, err := os.ReadDir(p)
+	if err != nil {
+		errJSON(w, fmt.Errorf("%s", tr("Ordner kann nicht gelesen werden", "folder cannot be read")))
+		return
+	}
+	var dirs []dirEntry
+	wavs := 0
+	for _, e := range ents {
+		n := e.Name()
+		if strings.HasPrefix(n, ".") || strings.HasPrefix(n, "$") || skipDirs[strings.ToLower(n)] {
+			continue
+		}
+		if e.IsDir() {
+			dirs = append(dirs, dirEntry{Name: n, Path: filepath.Join(p, n)})
+		} else if strings.EqualFold(filepath.Ext(n), ".wav") {
+			wavs++
+		}
+	}
+	sort.Slice(dirs, func(a, b int) bool { return strings.ToLower(dirs[a].Name) < strings.ToLower(dirs[b].Name) })
+	parent := filepath.Dir(p)
+	if parent == p {
+		parent = "" // Laufwerkswurzel → zurück zur Laufwerksliste
+	}
+	okJSON(w, map[string]any{"path": p, "parent": parent, "dirs": dirs, "wavs": wavs})
+}
+
+// takeOver: Läuft bereits eine ÄLTERE Version, die gerade nichts umwandelt,
+// wird sie beendet, damit die neue übernimmt (einfaches Update durch Austausch der Datei).
+func takeOver(addr string, force bool) bool {
+	c := &http.Client{Timeout: 2 * time.Second}
+	resp, err := c.Get("http://" + addr + "/api/state")
+	if err != nil {
+		resp, err = c.Get("http://" + addr + "/api/recv/state")
+		if err != nil {
+			return false
+		}
+	}
+	defer resp.Body.Close()
+	var st struct {
+		Data struct {
+			Version string `json:"version"`
+			Job     struct {
+				Phase string `json:"phase"`
+			} `json:"job"`
+		} `json:"data"`
+	}
+	if json.NewDecoder(resp.Body).Decode(&st) != nil || (!force && !versionLess(st.Data.Version, appVersion)) {
+		return false
+	}
+	if p := st.Data.Job.Phase; p == "scan" || p == "convert" {
+		fmt.Println("Die ältere Version wandelt gerade um – bitte dort erst „Anhalten“ klicken.")
+		return false
+	}
+	req, _ := http.NewRequest(http.MethodPost, "http://"+addr+"/api/quit", nil)
+	req.Header.Set("X-CoBiS", "1")
+	if r, err := c.Do(req); err == nil {
+		r.Body.Close()
+	}
+	fmt.Println("Laufende Version", st.Data.Version, "beendet – starte", appVersion)
+	time.Sleep(1800 * time.Millisecond)
+	return true
+}
+
+func versionLess(a, b string) bool {
+	pa, pb := strings.Split(a, "."), strings.Split(b, ".")
+	for i := 0; i < 3; i++ {
+		var x, y int
+		if i < len(pa) {
+			fmt.Sscan(pa[i], &x)
+		}
+		if i < len(pb) {
+			fmt.Sscan(pb[i], &y)
+		}
+		if x != y {
+			return x < y
+		}
+	}
+	return false
+}
+
+// publicConfig: Einstellungen für die Oberfläche – ohne Passwort.
+func publicConfig(c Config) map[string]any {
+	host := hostOf(c.Cloud.URL)
+	return map[string]any{
+		"station_code": c.StationCode, "station_name": c.StationName, "helper": c.Helper,
+		"target_dir": c.TargetDir, "target_ok": dirExists(c.TargetDir), "preset": c.Preset, "cloud_ok": !c.Cloud.Empty(), "cloud_host": host, "cloud_user": c.Cloud.User,
+		"stations": stationList(c), "stations_label": stationsLabel(c), "lang": map[bool]string{true: "en", false: "de"}[c.Lang == "en"],
+	}
+}
+
+// apiCloudTest prüft einen eingefügten Zugangscode (oder den gespeicherten).
+func apiCloudTest(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Code string `json:"code"`
+		Recv bool   `json:"empfaenger"`
+	}
+	json.NewDecoder(r.Body).Decode(&req)
+	var a Access
+	if strings.TrimSpace(req.Code) != "" {
+		var err error
+		if a, err = parseCode(req.Code); err != nil {
+			errJSON(w, err)
+			return
+		}
+	} else if req.Recv {
+		a = loadRecvConfig().Cloud
+	} else {
+		a = loadConfig().Cloud
+	}
+	if err := testRemote(a); err != nil {
+		errJSON(w, err)
+		return
+	}
+	okJSON(w, map[string]any{"ok": true, "user": a.User})
+}
+
+// stationList: Stationen des Helfers für die Oberfläche (ohne Zugangsdaten).
+func stationList(c Config) []map[string]string {
+	out := []map[string]string{}
+	for _, s := range c.Stations {
+		out = append(out, map[string]string{"code": s.Code, "name": s.Name})
+	}
+	return out
+}
+
+func hostOf(s string) string {
+	if u, err := url.Parse(s); err == nil {
+		return u.Host
+	}
+	return ""
+}
+
+func dirExists(p string) bool {
+	if p == "" {
+		return false
+	}
+	st, err := os.Stat(p)
+	return err == nil && st.IsDir()
+}

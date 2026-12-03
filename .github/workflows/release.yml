@@ -1,0 +1,183 @@
+# Release: wird durch einen Versions-Tag (z. B. v0.9.2) ausgelöst – Veroeffentlichen.cmd setzt ihn.
+#
+#  build   → Version prüfen, go vet, Tests (inkl. lang_test), Programmdateien für Windows/Mac/Linux
+#            (Windows mit Datei-Metadaten: Produktname CoBiS-Transfer, Version)
+#  sign    → Windows-exe an SignPath; wartet, bis Jonas die Signierung freigibt
+#            (läuft nur, wenn die Repository-Variable SIGNPATH_ORGANIZATION_ID gesetzt ist)
+#  publish → manifest.json mit dem Update-Schlüssel (Secret COBIS_UPDATE_KEY) signieren,
+#            Release in diesem Repository (Download-Seite) und in mejns/cobis-updates (Auto-Update)
+#
+# Secrets:   COBIS_UPDATE_KEY, COBIS_UPDATES_TOKEN, SIGNPATH_API_TOKEN
+# Variablen: SIGNPATH_ORGANIZATION_ID, optional SIGNPATH_PROJECT_SLUG (Standard cobis-transfer),
+#            SIGNPATH_POLICY_SLUG (Standard release-signing)
+
+name: Release
+
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      windows-artifact-id: ${{ steps.up-win.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Version prüfen (Tag = appVersion)
+        id: v
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          app=$(sed -n 's/^const appVersion = "\(.*\)"$/\1/p' main.go)
+          if [ "$tag" != "$app" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME passt nicht zu appVersion $app in main.go"
+            exit 1
+          fi
+          echo "version=$app" >> "$GITHUB_OUTPUT"
+
+      - name: Prüfen und testen
+        run: |
+          test -z "$(gofmt -l .)" || { gofmt -l .; echo "::error::gofmt"; exit 1; }
+          go vet ./...
+          go test -count=1 ./...
+
+      - name: Bauen
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          go install github.com/tc-hib/go-winres@v0.3.3
+          "$(go env GOPATH)/bin/go-winres" simply --arch amd64 --manifest cli \
+            --product-name "CoBiS-Transfer" \
+            --product-version "$VERSION.0" --file-version "$VERSION.0" \
+            --file-description "CoBiS-Transfer - Coastal Bird Sensing data transfer" \
+            --copyright "Copyright (c) 2026 Jonas Buddemeier, MIT License" \
+            --original-filename "CoBiS-Transfer.exe" \
+            --icon ui/logo.png
+          mkdir -p out
+          for t in windows/amd64 darwin/arm64 darwin/amd64 linux/amd64; do
+            os=${t%/*}; ar=${t#*/}; ext=""; [ "$os" = windows ] && ext=.exe
+            GOOS=$os GOARCH=$ar CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "out/cobis_${os}_${ar}$ext" .
+          done
+          rm -f *.syso
+          sha256sum out/*
+
+      - name: Windows-Datei bereitstellen (für SignPath)
+        id: up-win
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-unsigned
+          path: out/cobis_windows_amd64.exe
+          if-no-files-found: error
+
+      - name: Mac/Linux-Dateien bereitstellen
+        uses: actions/upload-artifact@v4
+        with:
+          name: other
+          path: |
+            out/cobis_darwin_arm64
+            out/cobis_darwin_amd64
+            out/cobis_linux_amd64
+          if-no-files-found: error
+
+  sign:
+    needs: build
+    if: vars.SIGNPATH_ORGANIZATION_ID != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: Signieren lassen (wartet auf Freigabe in SignPath)
+        id: sp
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'cobis-transfer' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG || 'release-signing' }}
+          github-artifact-id: ${{ needs.build.outputs.windows-artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 21000
+          output-artifact-directory: signed
+          parameters: |
+            version: "${{ needs.build.outputs.version }}.0"
+
+      - name: Signierte Datei prüfen
+        run: |
+          test -s signed/cobis_windows_amd64.exe
+          ls -l signed
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-signed
+          path: signed/cobis_windows_amd64.exe
+          if-no-files-found: error
+
+  publish:
+    needs: [build, sign]
+    if: ${{ !cancelled() && needs.build.result == 'success' && (needs.sign.result == 'success' || needs.sign.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: other
+          path: rel
+
+      - name: Signierte Windows-Datei holen
+        if: needs.sign.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-signed
+          path: rel
+
+      - name: Unsignierte Windows-Datei holen (SignPath noch nicht eingerichtet)
+        if: needs.sign.result == 'skipped'
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-unsigned
+          path: rel
+
+      - name: Manifest signieren
+        env:
+          COBIS_UPDATE_KEY: ${{ secrets.COBIS_UPDATE_KEY }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          notes=$(head -n1 release_notes.txt | sed "s/^$VERSION:[[:space:]]*//")
+          [ "${{ needs.sign.result }}" = success ] || notes="$notes (Windows unsigniert)"
+          echo "$notes" > notes.txt
+          go run ./tools/release -dir rel -version "$VERSION" -notes "$notes"
+          ls -l rel
+          test "$(ls rel | wc -l)" -eq 6
+
+      - name: Release auf der Download-Seite (dieses Repository)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v${{ needs.build.outputs.version }}
+        run: gh release create "$TAG" rel/* --repo "$GITHUB_REPOSITORY" --title "$TAG" --notes-file notes.txt --verify-tag
+
+      - name: Release für das Auto-Update (mejns/cobis-updates)
+        env:
+          GH_TOKEN: ${{ secrets.COBIS_UPDATES_TOKEN }}
+          TAG: v${{ needs.build.outputs.version }}
+        run: gh release create "$TAG" rel/* --repo mejns/cobis-updates --title "$TAG" --notes-file notes.txt --latest

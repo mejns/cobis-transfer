@@ -1,0 +1,472 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CoBiS-Empfänger</title>
+<link rel="icon" type="image/png" href="/favicon.png">
+<style>
+  :root { --bg:#f4f6f5; --card:#fff; --ink:#1d2a26; --muted:#5f6f69; --accent:#1f6f5c; --accent2:#2d8f77;
+          --warn:#b26a00; --bad:#b3261e; --line:#dfe5e2; --blue:#2f6fae; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--ink); }
+  header { background:var(--accent); color:#fff; padding:10px 22px; display:flex; align-items:center; gap:14px; position:sticky; top:0; z-index:5; }
+  header img { width:52px; height:52px; border-radius:50%; background:#fff; box-shadow:0 1px 4px rgba(0,0,0,.25); }
+  header h1 { margin:0; font-size:20px; }
+  header .sp { flex:1; }
+  header button { background:rgba(255,255,255,.15); color:#fff; border:1px solid rgba(255,255,255,.35); }
+  header button.on { background:#fff; color:var(--accent); }
+  .badge { background:#e8a33d; color:#1d2a26; border-radius:10px; padding:0 7px; font-size:12px; font-weight:700; margin-left:4px; }
+  main { margin:14px 0; padding:0 20px; display:grid; grid-template-columns: minmax(0,1fr) 10px var(--sw,380px); gap:0 6px; }
+  aside { position:sticky; top:84px; align-self:start; min-width:0; }
+  .grip { cursor:col-resize; display:flex; justify-content:center; align-self:stretch; }
+  .grip > div { width:3px; height:80px; margin-top:60px; border-radius:2px; background:#c9d3cf; position:sticky; top:140px; }
+  .grip:hover > div { background:var(--accent2); }
+  @media (max-width:900px){ main { grid-template-columns:1fr; } .grip { display:none; } }
+  .topbar { display:flex; flex-wrap:wrap; gap:6px 18px; align-items:center; font-size:13px; background:var(--card); border:1px solid var(--line); border-radius:10px; padding:8px 14px; margin-bottom:12px; }
+  .tiles { display:grid; grid-template-columns:repeat(auto-fill,minmax(420px,1fr)); gap:12px; align-items:start; margin-bottom:14px; }
+  .tile { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px 14px; }
+  .tile.run { border-color:#b9d1ea; } .tile.warn { border-color:#ecc98d; } .tile.ok { border-color:#a9d6c5; }
+  .th { display:flex; align-items:center; gap:8px; font-size:15px; font-weight:700; }
+  .kz { font-size:12px; font-weight:700; border-radius:6px; padding:1px 7px; color:#fff; background:#7fa99c; }
+  .run .kz { background:var(--blue); } .warn .kz { background:#c98a1a; } .ok .kz { background:var(--accent); }
+  .tg { margin-left:auto; font-size:12px; font-weight:600; border-radius:7px; padding:1px 8px; background:#e7ecea; color:var(--muted); }
+  .run .tg { background:#dde9f6; color:var(--blue); } .warn .tg { background:#fbecd2; color:var(--warn); } .ok .tg { background:#d5ece4; color:var(--accent); }
+  .sub { font-size:13px; color:var(--muted); margin:3px 0 6px; }
+  .pr { display:grid; grid-template-columns:96px minmax(0,1fr) 150px; gap:10px; align-items:center; font-size:12px; color:var(--muted); margin:4px 0; }
+  .pr .bar { margin:0; height:8px; } .pr span:last-child { text-align:right; }
+  .ft { font-size:12px; color:var(--muted); margin-top:6px; }
+  .ft.w { color:var(--warn); }
+  .sess2 { border-top:1px solid #eef2f0; margin-top:8px; padding-top:8px; cursor:pointer; }
+  .sess2:first-of-type { border-top:0; margin-top:0; padding-top:0; }
+  .sby { display:grid; grid-template-columns:repeat(auto-fill,minmax(210px,1fr)); gap:8px; margin-bottom:14px; }
+  .sby .tile { padding:8px 12px; background:#fafcfb; } .sby .th { font-size:13px; }
+  .seg2 { display:inline-flex; border:1px solid rgba(255,255,255,.35); border-radius:9px; overflow:hidden; }
+  .seg2 button { border:0; border-radius:0; }
+  .cq { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px 16px; margin-bottom:12px; }
+  .cq .big { font-size:22px; font-weight:700; }
+  .ctab { width:100%; border-collapse:collapse; font-size:13px; background:var(--card); border:1px solid var(--line); border-radius:12px; overflow:hidden; }
+  .ctab th { text-align:left; font-size:12px; color:var(--muted); font-weight:600; padding:8px 12px; background:#f7faf9; border-bottom:1px solid var(--line); }
+  .ctab td { padding:8px 12px; border-bottom:1px solid #eef2f0; vertical-align:top; }
+  .ctab td.n { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .ctab tr.grp td { background:#fbfcfc; font-weight:700; }
+  .day { font-size:12px; color:var(--muted); font-weight:700; margin:10px 0 4px; }
+  .ev2 { display:grid; grid-template-columns:44px minmax(0,1fr); gap:8px; font-size:13px; padding:5px 0; border-bottom:1px solid #eef2f0; }
+  .ev2 .t { color:var(--muted); font-variant-numeric:tabular-nums; }
+  .ev2 .kz { font-size:11px; padding:0 6px; margin-right:4px; }
+  .ev2 .d { font-size:12px; color:var(--muted); }
+  .ev2.fehler .w2 { color:var(--bad); } .ev2.komplett .w2 { color:var(--accent); font-weight:600; } .ev2.backup .w2 { color:var(--warn); }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px 18px; margin-bottom:14px; }
+  h2 { margin:0 0 10px; font-size:16px; }
+  label { display:block; font-weight:600; margin:10px 0 4px; font-size:13px; }
+  input[type=text] { width:100%; padding:8px 10px; font-size:14px; border:1px solid #c7d1cd; border-radius:8px; }
+  .row { display:flex; gap:8px; align-items:center; }
+  .row input { flex:1; }
+  button { font:inherit; border:0; border-radius:8px; padding:8px 14px; cursor:pointer; background:#e7ecea; color:var(--ink); }
+  button.primary { background:var(--accent); color:#fff; font-weight:600; }
+  .muted { color:var(--muted); font-size:13px; }
+  .disks { display:flex; gap:18px; flex-wrap:wrap; font-size:13px; }
+  .dot { display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:5px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(380px,1fr)); gap:12px; align-items:start; margin-bottom:16px; }
+  .mini { display:grid; grid-template-columns:repeat(auto-fill,minmax(200px,1fr)); gap:8px; }
+  .mini div { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:7px 10px; font-size:13px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .mini .code { font-size:11px; color:#fff; background:#7fa99c; padding:1px 6px; border-radius:5px; margin-right:6px; }
+  .sec { font-size:13px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; margin:6px 0 8px; }
+  .st { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px 14px; }
+  .st.empty { opacity:.6; padding:9px 14px; }
+  .st h3 { margin:0; font-size:15px; display:flex; gap:8px; align-items:baseline; }
+  .st h3 .code { font-size:12px; color:#fff; background:var(--accent); padding:1px 7px; border-radius:6px; }
+  .sess { border-top:1px solid #eef2f0; margin-top:10px; padding-top:8px; cursor:pointer; }
+  .sess:hover { background:#f7faf9; }
+  .bar { height:9px; background:#e3e9e6; border-radius:5px; overflow:hidden; margin:3px 0 6px; }
+  .bar > div { height:100%; }
+  .b1 > div { background:var(--blue); }
+  .b2 > div { background:var(--accent2); }
+  .b3 > div { background:#8a6bb8; }
+  .lbl { display:flex; flex-wrap:wrap; gap:4px 8px; justify-content:space-between; align-items:center; font-size:12px; color:var(--muted); }
+  .chip { font-size:11px; padding:1px 7px; border-radius:8px; background:#e7ecea; color:var(--muted); white-space:nowrap; }
+  .chip.ok { background:#d5ece4; color:var(--accent); font-weight:700; }
+  .chip.run { background:#dde9f6; color:var(--blue); }
+  .chip.warn { background:#fbecd2; color:var(--warn); }
+  .chip.bad { background:#fdecea; color:var(--bad); }
+  .ev { font-size:13px; border-bottom:1px solid #eef2f0; padding:6px 0; }
+  .ev.neu b { color:var(--blue); } .ev.komplett b { color:var(--accent); } .ev.fehler b { color:var(--bad); }
+  .events { max-height:calc(100vh - 190px); overflow:auto; }
+  .hidden { display:none !important; }
+  .modal { position:fixed; inset:0; background:rgba(0,0,0,.35); display:flex; align-items:center; justify-content:center; padding:16px; z-index:10; }
+  .modal .card { width:100%; max-width:620px; max-height:85vh; display:flex; flex-direction:column; margin:0; }
+  .list { overflow:auto; border:1px solid var(--line); border-radius:8px; margin:10px 0; flex:1; min-height:180px; }
+  .list div { padding:8px 12px; border-bottom:1px solid #eef2f0; cursor:pointer; }
+  .list div:hover { background:#eef6f3; }
+  .actions { display:flex; gap:10px; justify-content:flex-end; margin-top:10px; }
+</style>
+</head>
+<body>
+<header>
+  <img src="/logo.png" alt="CoBiS">
+  <h1 id="appTitle">CoBiS-Empfänger</h1>
+  <span class="muted" style="color:#d6efe7" id="busy"></span>
+  <span class="sp"></span>
+  <button id="bellBtn" onclick="toggleBell()">🔔 Wecker <span id="bellState">aus</span><span id="unread" class="badge hidden">0</span></button>
+  <span class="seg2"><button id="vOv" class="on" onclick="setView('ov')">Übersicht</button><button id="vCl" onclick="setView('cl')">Cloud</button></span>
+  <button id="setupBtn" onclick="toggleSetup()">Einstellungen</button>
+</header>
+<div id="offline" class="hidden" style="background:#fdecea;color:#b3261e;padding:10px 24px;font-weight:600"></div>
+<main>
+  <div>
+    <section id="setup" class="card hidden">
+      <h2>Einstellungen</h2>
+      <p class="muted">Holt die Daten der Helfer aus der Cloud, speichert sie geprüft auf Platte 1 und 2 und löscht sie danach in der Cloud.</p>
+      <label>Cloud-Zugang (Hauptzugang) <span class="muted" style="font-weight:400" id="cloudState"></span></label>
+      <div class="row" id="cCodeRow"><input type="text" id="cCode" placeholder="COBIS-… einfügen" autocomplete="off" spellcheck="false"><button onclick="testCloud()">Verbindung prüfen</button></div>
+      <label>Platte 1 – Hauptordner des Archivs (z. B. E:\CoBiS_Audio)</label><div class="row"><input type="text" id="cD1"><button onclick="browse('cD1')">Wählen …</button></div>
+      <label>Platte 2 – Hauptordner des Backups (z. B. F:\CoBiS_Audio) <span class="muted" style="font-weight:400">– darf fehlen, Backup wird nachgeholt</span></label><div class="row"><input type="text" id="cD2"><button onclick="browse('cD2')">Wählen …</button></div>
+      <div id="cErr" class="muted" style="color:var(--bad)"></div>
+      <div class="actions"><button class="primary" onclick="saveCfg()">Speichern</button></div>
+    </section>
+
+    <div class="topbar">
+        <span><span class="dot" id="dot0"></span><b>Cloud</b> <span id="d0"></span></span>
+        <span id="ralphBox" class="hidden"><span class="dot" id="dotR"></span><b>Ralphs Empfänger</b> <span id="dR"></span></span>
+        <span><span class="dot" id="dot1"></span><b id="l1">Platte 1</b> <span id="d1"></span></span>
+        <span><span class="dot" id="dot2"></span><b id="l2">Platte 2</b> <span id="d2"></span></span>
+        <span class="muted" style="margin-left:auto"><b id="tot"></b> · geprüft <span id="scan"></span></span>
+    </div>
+    <div id="bkBanner" class="hidden" style="margin:-4px 0 12px;background:#fbecd2;color:#8a5200;border-radius:8px;padding:8px 12px;font-size:14px"></div>
+
+    <div id="cloudView" class="hidden">
+      <div class="cq"><div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:6px">
+        <span><span class="big" id="cqUsed"></span> <span class="muted" id="cqOf"></span></span><span class="muted" id="cqTime"></span></div>
+        <div class="bar b1" style="height:10px;margin:8px 0 6px"><div id="cqBar"></div></div>
+        <div class="muted" id="cqNote"></div></div>
+      <table class="ctab"><thead><tr><th>Übertragung</th><th>Stand</th><th style="text-align:right">Dateien</th><th style="text-align:right">Größe</th><th style="text-align:right">ältestes</th></tr></thead><tbody id="cqRows"></tbody></table>
+      <p class="muted" style="margin-top:8px">Nur lesen – hier wird nichts gelöscht. Ralphs Empfänger löscht jede Datei in der Cloud, sobald sie geprüft auf Platte 1 liegt. Die kleinen Protokolle bleiben, bis die Übertragung komplett ist.</p>
+    </div>
+    <div id="ovView">
+    <div class="sec" id="secData">Übertragungen</div>
+    <div class="tiles" id="stations"></div>
+    <div class="sec" id="secSby">Standby – warten auf die nächste Karte</div>
+    <div class="sby" id="standby"></div>
+    <div class="sec">Noch keine Daten über das Tool</div>
+    <div class="mini" id="nodata"></div>
+    </div>
+  </div>
+  <div class="grip" id="grip" title="Breite ziehen"><div></div></div>
+  <aside>
+    <section class="card">
+      <h2 id="evTitle">Verlauf</h2>
+      <div class="events" id="events"><div class="muted">Noch nichts passiert.</div></div>
+    </section>
+    <p class="muted">Version <span id="ver"></span><br>Update: <span id="upd"></span></p>
+  </aside>
+</main>
+
+<div id="cmodal" class="modal hidden">
+  <div class="card">
+    <h2>⚠ Gleich benannte Dateien mit anderem Inhalt</h2>
+    <p class="muted">Diese Dateien gibt es schon – mit anderem Inhalt. Noch ist nichts verändert. Was soll passieren?</p>
+    <div class="list" id="clist" style="min-height:120px"></div>
+    <div class="actions" style="justify-content:space-between;flex-wrap:wrap">
+      <span class="muted">Für alle:</span>
+      <span style="display:flex;gap:8px;flex-wrap:wrap">
+        <button onclick="decideAll('keep2')">Beide behalten (_2)</button>
+        <button onclick="decideAll('overwrite')">Überschreiben</button>
+        <button onclick="decideAll('discard')">Neue verwerfen</button>
+        <button onclick="$('cmodal').classList.add('hidden'); cHidden=true">Später</button>
+      </span>
+    </div>
+  </div>
+</div>
+<div id="modal" class="modal hidden">
+  <div class="card">
+    <h2>Ordner auswählen</h2>
+    <div class="row"><input type="text" id="mPath"><button onclick="ls(document.getElementById('mPath').value)">Öffnen</button></div>
+    <div class="list" id="mList"></div>
+    <div class="actions"><button onclick="closeModal()">Abbrechen</button><button class="primary" onclick="choose()">Diesen Ordner wählen</button></div>
+  </div>
+</div>
+
+<script>
+const STATIONS = [
+  ["S1","Greifswalder Oie"],["S2","Mellum"],["S3","Geltinger Birk"],["S4","Helgoland"],["S5","Hallig Süderoog"],
+  ["S6","Fehmarn"],["S7","Dithmarscher Speicherkoog"],["S8","Amrum"],["S9","Borkum"],["S10","Spiekeroog"],
+  ["S11","Norderney"],["S12","Sylt Süd"],["S13","Skagen"],["S14","Nigehörn"],["S15","Darß"],["S16","Kap Arkona"],
+  ["S17","Hiddensee"],["S18","Kieler Ort"],["S19","Spülfelder Markgrafenheide"],["S20","Saaremaa"],
+  ["S21","St. Peter-Böhl"],["S22","Usedom"],["S23","Bottsand"],["S25","Trischen"],["S26","Husum"],["S32","Alfsee"],["TEST","Test (nur Entwicklung)"]
+];
+const $ = id => document.getElementById(id);
+let state = null, modalFor = "", lastEv = null, unread = 0, cfgShown = false;
+let bell = localStorage.getItem("cobisBell") === "1";
+
+async function api(url, body) {
+  const opt = body === undefined ? {} : {method:"POST", headers:{"Content-Type":"application/json","X-CoBiS":"1"}, body:JSON.stringify(body)};
+  let r; try { r = await fetch(url, opt); } catch(e) { throw new Error("Keine Verbindung zum Programm – läuft das schwarze Fenster noch? Sonst neu starten."); }
+  const j = await r.json(); if (!j.ok) throw new Error(j.error||"Fehler"); return j.data;
+}
+const esc = s => String(s??"").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+function fmtBytes(b){ if(b>=1e12) return (b/1e12).toFixed(2)+" TB"; if(b>=1e9) return (b/1e9).toFixed(1)+" GB"; if(b>=1e6) return (b/1e6).toFixed(0)+" MB"; return Math.round(b/1e3)+" KB"; }
+function ago(iso){ if(!iso) return ""; const m = Math.round((Date.now()-new Date(iso))/60000); if (m<1) return "gerade eben"; if (m<60) return "vor "+m+" Min"; if (m<2880) return "vor "+Math.round(m/60)+" Std"; return "vor "+Math.round(m/1440)+" Tagen"; }
+
+function toggleBell(){
+  bell = !bell; localStorage.setItem("cobisBell", bell?"1":"0");
+  if (bell && "Notification" in window && Notification.permission === "default") Notification.requestPermission();
+  if (bell) beep(); unread = 0; renderBell();
+}
+function renderBell(){ $("bellState").textContent = bell?"an":"aus"; $("bellBtn").classList.toggle("on", bell);
+  $("unread").textContent = unread; $("unread").classList.toggle("hidden", !unread);
+  document.title = (unread? "("+unread+") ":"") + "CoBiS-Empfänger"; }
+function beep(){
+  try { const a = new (window.AudioContext||window.webkitAudioContext)();
+    [0,0.18,0.36].forEach((t,i)=>{ const o=a.createOscillator(), g=a.createGain(); o.frequency.value=[880,1100,1320][i];
+      g.gain.setValueAtTime(0.18,a.currentTime+t); g.gain.exponentialRampToValueAtTime(0.001,a.currentTime+t+0.16);
+      o.connect(g); g.connect(a.destination); o.start(a.currentTime+t); o.stop(a.currentTime+t+0.17); }); } catch(e){}
+}
+function alarm(ev){
+  unread++; renderBell();
+  if (!bell) return;
+  beep();
+  if ("Notification" in window && Notification.permission === "granted") new Notification("CoBiS-Empfänger", {body: ev.text, icon:"/favicon.png"});
+}
+document.addEventListener("click", () => { if (unread && document.hasFocus()) { unread = 0; renderBell(); } });
+
+function toggleSetup(){ $("setup").classList.toggle("hidden"); if (!$("setup").classList.contains("hidden")) cfgShown = false; }
+async function saveCfg(){
+  $("cErr").textContent = "";
+  try { await api("/api/recv/config", {cloud_code:$("cCode").value, platte1:$("cD1").value, platte2:$("cD2").value}); $("cCode").value=""; $("setup").classList.add("hidden"); cfgShown = false; poll(); }
+  catch(e){ $("cErr").textContent = e.message; }
+}
+async function testCloud(){
+  $("cloudState").textContent = "– wird geprüft …";
+  try { const r = await api("/api/cloud/test", {code:$("cCode").value, empfaenger:true}); $("cloudState").textContent = "– ✓ Verbindung klappt ("+r.user+")"; }
+  catch(e){ $("cloudState").textContent = "– ✗ "+e.message; }
+}
+async function nativePick(title, start){
+  // Öffnet das normale Auswahlfenster des Betriebssystems. null = nicht verfügbar → Ersatz-Dialog.
+  try { const d = await api("/api/pickdir", {Title:title, Start:start||""}); return d.path; } catch(e){ return null; }
+}
+async function browse(id){
+  const t = {cD1:"Platte 1 (Archiv) wählen", cD2:"Platte 2 (Backup) wählen"}[id];
+  const p = await nativePick(t, $(id).value);
+  if (p !== null) { if (p) $(id).value = p; return; }
+  modalFor = id; $("modal").classList.remove("hidden"); ls($(id).value);
+}
+function closeModal(){ $("modal").classList.add("hidden"); }
+async function ls(p){
+  try { const d = await api("/api/ls?path="+encodeURIComponent(p||"")); $("mPath").value = d.path;
+    let h = d.path ? `<div data-p="${esc(d.parent)}">⬑ übergeordneter Ordner</div>` : "";
+    h += (d.dirs||[]).map(x=>`<div data-p="${esc(x.path)}">📁 ${esc(x.name)}</div>`).join("");
+    $("mList").innerHTML = h || '<div class="muted">(keine Unterordner)</div>';
+    $("mList").querySelectorAll("[data-p]").forEach(el => el.onclick = () => ls(el.dataset.p));
+  } catch(e){ $("mList").innerHTML = '<div class="muted">'+esc(e.message)+'</div>'; }
+}
+function choose(){ $(modalFor).value = $("mPath").value; closeModal(); }
+let cHidden = false, cCount = 0;
+async function decide(id, action){ await api("/api/recv/decide", {id, action, all:false}); poll(); }
+async function decideAll(action){ await api("/api/recv/decide", {id:"", action, all:true}); poll(); }
+function renderConflicts(list){
+  if (list.length !== cCount) { cHidden = false; cCount = list.length; }
+  $("cmodal").classList.toggle("hidden", !list.length || cHidden);
+  $("clist").innerHTML = list.map(c => `<div style="cursor:default"><b>${esc(c.station)}</b> · ${esc(c.datei)}<br>
+    <span class="muted">vorhanden: ${fmtBytes(c.groesse_vorhanden)} (${esc(c.datum_vorhanden)}) · neu: ${fmtBytes(c.groesse_neu)}<br>${esc(c.ziel)}</span><br>
+    <span style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap">
+      <button data-id="${esc(c.id)}" data-a="keep2">Beide behalten (_2)</button>
+      <button data-id="${esc(c.id)}" data-a="overwrite">Überschreiben</button>
+      <button data-id="${esc(c.id)}" data-a="discard">Neue verwerfen</button></span></div>`).join("");
+  $("clist").querySelectorAll("button[data-a]").forEach(b => b.onclick = () => decide(b.dataset.id, b.dataset.a));
+}
+function openFolder(p){ api("/api/recv/openfolder",{Path:p}); }
+
+const SNAME = Object.fromEntries(STATIONS);
+const d10 = x => (x||"").slice(0,10);
+const hm = iso => { const d = new Date(iso); return isNaN(d) ? "" : d.toLocaleTimeString("de-DE",{hour:"2-digit",minute:"2-digit"}); };
+const dmhm = iso => { const d = new Date(iso); return isNaN(d) ? "" : d.toLocaleDateString("de-DE",{day:"2-digit",month:"2-digit"})+" "+hm(iso); };
+const nf = n => (n||0).toLocaleString("de-DE");
+function evIso(e){ if (e.ts) return e.ts; const m = /^(\d\d)\.(\d\d)\.(\d\d) (\d\d):(\d\d)/.exec(e.zeit||""); return m ? `20${m[3]}-${m[2]}-${m[1]}T${m[4]}:${m[5]}:00` : ""; }
+function evKey(e){ return e.key || ((/\(([^()]+)\)\s*$/.exec(e.text||"")||[])[1]) || ""; }
+function evStation(e){ return e.station || ((/\b(S\d+|TEST)\b/.exec(e.text||"")||[])[1]) || ""; }
+function evWas(e){
+  if (e.was) return e.was;
+  if (e.art==="neu") return "Neue Übertragung";
+  if (e.art==="komplett") return "Komplett auf beiden Platten";
+  if (e.art==="backup") return "Platte 2 fehlt – Backup wird nachgeholt";
+  if (e.art==="info" && /Quittung/.test(e.text)) return "Alles auf Platte 1 – Quittung an den Helfer";
+  const i = (e.text||"").indexOf(": "); return i>0 ? e.text.slice(i+2) : e.text;
+}
+// Zeitpunkte je Übertragung aus dem Verlauf
+function stampsByKey(evs){
+  const m = {};
+  evs.forEach(e => { const k = evKey(e); if (!k) return; const o = m[k] = m[k] || {}; const t = evIso(e);
+    if (e.art==="neu") o.neu = o.neu || t;
+    if (e.art==="info" && /Quittung/.test(e.text)) o.p1 = t;
+    if (e.art==="komplett") o.p2 = t; });
+  return m;
+}
+function sstate(s){
+  const tot = s.dateien_gesamt||0;
+  if (s.komplett) return ["ok","komplett ✓"];
+  if (s.pruefsummenfehler) return ["warn","Prüfsummenfehler"];
+  if (s.phase_helfer==="done" && tot && s.gesichert>=tot && (s.gesichert2||0)<tot) return ["warn","Backup fehlt"];
+  if (s.platte1_fehlt) return ["warn","Platte 1 fehlt"];
+  if (s.phase_helfer==="convert" || s.phase_helfer==="scan") {
+    const stale = s.aktualisiert_helfer && (Date.now()-new Date(s.aktualisiert_helfer)) > 3600e3;
+    return stale ? ["warn","Helfer pausiert"] : ["run","kommt gerade an"]; }
+  if (s.phase_helfer==="stopped") return ["warn","Helfer angehalten"];
+  if (s.phase_helfer==="error") return ["warn","Fehler beim Helfer"];
+  return ["run","wird gesichert"];
+}
+function prow(label, n, tot, cls, extra, doneAt){
+  const p = tot ? Math.min(100, 100*n/tot) : 0;
+  const right = (tot && n>=tot) ? "✓ " + (doneAt ? dmhm(doneAt) : "fertig") : `${p.toFixed(0)} % · ${nf(n)}${extra?" · "+extra:""}`;
+  return `<div class="pr"><span>${label}</span><div class="bar ${cls}"><div style="width:${p}%"></div></div><span>${right}</span></div>`;
+}
+function sessBlock(s, st){
+  const tot = s.dateien_gesamt||0, up = s.hochgeladen || s.angekommen || 0, [cls] = sstate(s);
+  const head = `<div class="sub">Aufnahmen <b style="color:var(--ink)">${esc(d10(s.erste_aufnahme)||"?")} – ${esc(d10(s.letzte_aufnahme)||"?")}</b> · ${nf(tot)} Dateien · ${fmtBytes(s.flac_bytes_gesichert||0)} gesichert${s.helfer? " · "+esc(s.helfer):""}</div>`;
+  if (cls === "ok") return `<div class="sess2" data-p="${esc(s.ordner||"")}" title="Ordner öffnen">${head}<div class="ft">Platte 1 ✓ ${st.p1?dmhm(st.p1):""} · Platte 2 ✓ ${st.p2?dmhm(st.p2):""} · Quittung gesendet · in der Cloud gelöscht</div></div>`;
+  let foot = [];
+  if (s.aktualisiert_helfer && s.phase_helfer!=="done") foot.push("Helfer meldet sich "+ago(s.aktualisiert_helfer));
+  if (s.phase_helfer==="done" && up>=tot) foot.push("Helfer ist fertig");
+  foot.push("repariert "+s.repariert+" · unbrauchbar "+s.unbrauchbar);
+  let warn = "";
+  const [, tag] = sstate(s);
+  if (tag==="Backup fehlt") warn = "Platte 2 anschließen – das Backup läuft dann von selbst.";
+  else if (tag==="Platte 1 fehlt") warn = "Platte 1 anschließen – sonst kann nichts gesichert werden.";
+  else if (tag==="Prüfsummenfehler") warn = s.pruefsummenfehler+" Dateien kamen beschädigt an und werden neu geladen.";
+  else if (tag==="Helfer pausiert") warn = "Der Helfer hat sich seit über einer Stunde nicht gemeldet (Rechner aus?). Es geht weiter, sobald er wieder läuft.";
+  if (s.hinweis) warn = (warn? warn+" ":"") + s.hinweis;
+  return `<div class="sess2" data-p="${esc(s.ordner||"")}" title="Ordner öffnen">${head}
+    ${prow("beim Helfer", up, tot, "b1")}
+    ${prow("Platte 1", s.gesichert||0, tot, "b2", fmtBytes(s.flac_bytes_gesichert||0), st.p1)}
+    ${prow("Platte 2", s.gesichert2||0, tot, "b3", "", st.p2)}
+    <div class="ft">${foot.join(" · ")}</div>${warn? `<div class="ft w">${esc(warn)}</div>`:""}</div>`;
+}
+const RANK = {warn:0, run:1, ok:2};
+function renderTiles(sessions, evs){
+  const stamps = stampsByKey(evs), now = Date.now();
+  const byStation = {};
+  sessions.forEach(s => (byStation[s.station] = byStation[s.station] || []).push(s));
+  const tiles = [], sby = [];
+  Object.keys(byStation).forEach(code => {
+    const list = byStation[code].sort((a,b)=> (b.zuerst_gesehen||"").localeCompare(a.zuerst_gesehen||""));
+    const name = list[0].station_name || SNAME[code] || "";
+    const recent = list.filter(s => { if (!s.komplett) return true; const t = (stamps[s.key]||{}).p2; return t && now - new Date(t) < 24*3600e3; });
+    if (!recent.length) {
+      const s = list[0], t = (stamps[s.key]||{}).p2;
+      sby.push(`<div class="tile"><div class="th"><span class="kz">${esc(code)}</span>${esc(name)}</div><div class="ft">zuletzt ${t? dmhm(t) : esc(d10(s.zuerst_gesehen))} · ${nf(s.dateien_gesamt)} Dateien<br>aufgenommen bis ${esc(d10(s.letzte_aufnahme)||"?")}</div></div>`);
+      return;
+    }
+    const states = recent.map(sstate); const worst = states.slice().sort((a,b)=>RANK[a[0]]-RANK[b[0]])[0];
+    tiles.push({rank: RANK[worst[0]], html: `<div class="tile ${worst[0]}"><div class="th"><span class="kz">${esc(code)}</span>${esc(name)}<span class="tg">${esc(worst[1])}</span></div>${
+      recent.map(s => sessBlock(s, stamps[s.key]||{})).join("")}</div>`});
+  });
+  tiles.sort((a,b)=>a.rank-b.rank);
+  $("stations").innerHTML = tiles.map(t=>t.html).join("");
+  $("secData").textContent = tiles.length ? "Übertragungen" : "Übertragungen – gerade keine";
+  $("standby").innerHTML = sby.join(""); $("secSby").classList.toggle("hidden", !sby.length);
+  $("stations").querySelectorAll(".sess2").forEach(el => el.onclick = () => el.dataset.p && openFolder(el.dataset.p));
+  const known = new Set(Object.keys(byStation));
+  $("nodata").innerHTML = STATIONS.filter(([c]) => !known.has(c) && c!=="TEST").map(([c,n]) => `<div title="${esc(n)}"><span class="code">${esc(c)}</span>${esc(n)}</div>`).join("");
+}
+function renderEvents(evs, sessions){
+  const sk = Object.fromEntries(sessions.map(s=>[s.key,s]));
+  const list = evs.filter(e => evStation(e)).map((e,i) => [evIso(e)||"", i, e]).sort((a,b) => (b[0]>a[0]) - (b[0]<a[0]) || b[1]-a[1]).map(x => x[2]);
+  if (!list.length) { $("events").innerHTML = '<div class="muted">Noch keine Daten von Stationen.</div>'; return; }
+  let h = "", lastDay = "";
+  const today = new Date().toDateString(), yest = new Date(Date.now()-864e5).toDateString();
+  list.forEach(e => {
+    const iso = evIso(e), d = new Date(iso);
+    const day = isNaN(d) ? (e.zeit||"").slice(0,8) : (d.toDateString()===today ? "Heute, " : d.toDateString()===yest ? "Gestern, " : "") + d.toLocaleDateString("de-DE",{weekday:"short", day:"2-digit", month:"2-digit", year:"numeric"});
+    if (day !== lastDay) { h += `<div class="day">${esc(day)}</div>`; lastDay = day; }
+    const code = evStation(e), s = sk[evKey(e)] || {};
+    const name = e.station_name || s.station_name || SNAME[code] || "";
+    const von = d10(s.erste_aufnahme || e.von), bis = d10(s.letzte_aufnahme || e.bis), n = s.dateien_gesamt || e.dateien;
+    const det = (von||bis ? `Aufnahmen ${esc(von||"?")} – ${esc(bis||"?")}` : "") + (n ? `${von||bis?" · ":""}${nf(n)} Dateien` : "");
+    h += `<div class="ev2 ${esc(e.art)}"><span class="t">${isNaN(d)? "" : hm(iso)}</span><div><span class="kz">${esc(code)}</span><b>${esc(name)}</b> · <span class="w2">${esc(evWas(e))}</span>${det? `<div class="d">${det}</div>`:""}</div></div>`;
+  });
+  $("events").innerHTML = h;
+}
+// Verlauf-Spalte: Breite ziehen und merken
+(function(){
+  const g = $("grip"), m = document.querySelector("main"); let drag = false;
+  try { const w = localStorage.getItem("cobisSW"); if (w) m.style.setProperty("--sw", w+"px"); } catch(e){}
+  g.addEventListener("mousedown", e => { drag = true; e.preventDefault(); document.body.style.userSelect = "none"; });
+  window.addEventListener("mouseup", () => { if (!drag) return; drag = false; document.body.style.userSelect = "";
+    try { localStorage.setItem("cobisSW", parseInt(getComputedStyle(m).getPropertyValue("--sw"))); } catch(e){} });
+  window.addEventListener("mousemove", e => { if (!drag) return; const r = m.getBoundingClientRect();
+    const w = Math.round(Math.min(r.width*0.6, Math.max(260, r.right - 20 - e.clientX))); m.style.setProperty("--sw", w+"px"); });
+})();
+
+let view = "ov";
+function setView(v){ view = v; $("vOv").classList.toggle("on", v==="ov"); $("vCl").classList.toggle("on", v==="cl");
+  $("ovView").classList.toggle("hidden", v!=="ov"); $("cloudView").classList.toggle("hidden", v!=="cl"); if (state) render(); }
+function renderCloud(c, sessions){
+  if (!c) { $("cqUsed").textContent = "–"; $("cqOf").textContent = state.beobachter ? "Ralphs Empfänger hat noch keine Cloud-Übersicht gemeldet (ab Version 0.8.8, alle 5 Min)." : "Cloud-Übersicht wird erstellt (alle 5 Min) …"; $("cqRows").innerHTML = ""; return; }
+  const p = c.quota ? Math.min(100, 100*c.used/c.quota) : 0;
+  $("cqUsed").textContent = fmtBytes(c.used); $("cqOf").textContent = c.quota ? "von " + fmtBytes(c.quota) + (c.tarif ? " (laut Tarif)" : "") + " belegt (" + p.toFixed(0) + " %) · frei " + fmtBytes(Math.max(0,c.quota-c.used)) : "belegt (Gesamtgröße meldet die Cloud nicht)";
+  $("cqBar").style.width = p+"%"; $("cqBar").style.background = p>85 ? "var(--bad)" : p>70 ? "#c98a1a" : "";
+  $("cqTime").textContent = "Stand " + (c.zeit||"");
+  $("cqNote").textContent = !c.quota ? "" : p>85 ? "Fast voll – Helfer können bald nicht mehr hochladen. Platte 1 prüfen oder Speicher vergrößern (BX21 = 5 TB)." :
+    p>70 ? "Gut gefüllt – im Blick behalten." : "Genug Platz.";
+  const sk = Object.fromEntries(sessions.map(s=>[s.key,s]));
+  const items = (c.items||[]).slice().sort((a,b)=> b.bytes-a.bytes);
+  const stand = it => { const s = sk[it.key]||{};
+    if (it.audio===0) return '<span class="chip ok">nur Protokolle</span>';
+    if (s.platte1_fehlt) return '<span class="chip warn">wartet – Platte 1 fehlt</span>';
+    if (["convert","scan"].includes(s.phase_helfer)) return '<span class="chip run">Helfer lädt hoch · Ralph holt ab</span>';
+    return '<span class="chip run">Ralph holt ab</span>'; };
+  const ageTxt = iso => { if (!iso) return "–"; const h = (Date.now()-new Date(iso))/36e5; return h<1 ? "< 1 Std" : h<48 ? Math.round(h)+" Std" : Math.round(h/24)+" Tage"; };
+  let h = items.map(it => { const s = sk[it.key]||{}; const code = it.station || (it.key||"").split("_")[0];
+    return `<tr><td><span class="kz" style="font-size:11px">${esc(code)}</span> <b>${esc(s.station_name || SNAME[code] || "")}</b><div class="muted" style="font-size:12px">${esc(it.key)}</div></td><td>${stand(it)}</td>
+      <td class="n">${nf(it.audio)}${it.logs? `<div class="muted" style="font-size:11px">+ ${it.logs} Protokolle</div>`:""}</td><td class="n">${fmtBytes(it.bytes)}</td><td class="n">${ageTxt(it.aelteste)}</td></tr>`; }).join("");
+  if (c.system) h += `<tr><td colspan="3" class="muted">Programmdaten (.cobis: Stand, Verlauf)</td><td class="n muted">${fmtBytes(c.system)}</td><td></td></tr>`;
+  $("cqRows").innerHTML = h || '<tr><td colspan="5" class="muted">Die Cloud ist leer – alles abgeholt.</td></tr>';
+}
+function render(){
+  const d = state, cfg = d.config || {};
+  $("ver").textContent = d.version; $("upd").textContent = d.update || "";
+  if (window._ver && window._ver !== d.version) location.reload(); window._ver = d.version;
+  $("busy").textContent = d.busy || "";
+  const obs = !!d.beobachter;
+  if (obs) {
+    $("appTitle").textContent = "CoBiS-Beobachter"; document.title = "CoBiS-Beobachter";
+    $("setupBtn").classList.add("hidden"); $("evTitle").textContent = "Verlauf (bei Ralph)";
+    $("l1").textContent = "Ralph Platte 1"; $("l2").textContent = "Ralph Platte 2";
+    $("ralphBox").classList.remove("hidden");
+    const r = d.ralph || {};
+    const fresh = r.zeit && (Date.now() - new Date(r.zeit)) < 15*60e3;
+    $("dR").textContent = r.fehler ? r.fehler : (r.zeit ? (fresh ? "läuft" : "nicht aktiv") + " · zuletzt gemeldet " + ago(r.zeit) + (r.version ? " · Version " + r.version : "") + (r.cloud && r.cloud !== "ok" ? " · " + r.cloud : "") : "–");
+    $("dotR").style.background = fresh && !r.fehler ? "#2d8f77" : "#b3261e";
+  }
+  const [d1,d2] = (d.disks || ["",""]).map(x => x || "");
+  $("d1").textContent = d1; $("d2").textContent = d2;
+  $("d0").textContent = d.inbox || ""; $("dot0").style.background = d.inbox === "ok" ? "#2d8f77" : "#b3261e";
+  $("dot1").style.background = d1.startsWith("ok") ? "#2d8f77" : "#b3261e";
+  $("dot2").style.background = d2.startsWith("ok") ? "#2d8f77" : "#b3261e";
+  $("scan").textContent = d.last_scan;
+  if (!obs && !cfg.cloud_ok && $("setup").classList.contains("hidden") && !window._shownSetup) { $("setup").classList.remove("hidden"); window._shownSetup = true; }
+  $("cCodeRow").classList.toggle("hidden", !!cfg.cloud_ok);
+  if (!cfgShown) { $("cloudState").textContent = cfg.cloud_ok ? "– eingerichtet ("+cfg.cloud_user+" @ "+cfg.cloud_host+")" : "– noch nicht eingerichtet"; $("cD1").value = cfg.platte1||""; $("cD2").value = cfg.platte2||""; cfgShown = true; }
+
+  const sessions = d.sessions || [];
+  let secured = 0; sessions.forEach(s => secured += s.flac_bytes_gesichert||0);
+  $("tot").textContent = sessions.length + " Übertragungen · " + fmtBytes(secured);
+  let gap = 0; sessions.forEach(s => gap += Math.max(0, (s.gesichert||0) - (s.gesichert2||0)));
+  $("bkBanner").classList.toggle("hidden", !gap);
+  $("bkBanner").textContent = gap ? "⚠ " + gap + " Dateien liegen nur auf Platte 1. Schließ Platte 2 an – das Backup läuft dann von selbst." : "";
+  const evsAll = d.events || [];
+  renderTiles(sessions, evsAll);
+  if (view === "cl") renderCloud(d.cloud, sessions);
+  renderConflicts(d.conflicts || []);
+  const evs = d.events || [];
+  if (lastEv !== null) evs.filter(e => e.id > lastEv && e.art !== "info").forEach(alarm);
+  if (evs.length) lastEv = Math.max(lastEv ?? 0, evs[evs.length-1].id); else if (lastEv === null) lastEv = 0;
+  renderEvents(evs, sessions);
+}
+async function poll(){
+  try { state = await api("/api/recv/state"); $("offline").classList.add("hidden"); render(); }
+  catch(e){ $("offline").textContent = e.message; $("offline").classList.remove("hidden"); }
+}
+renderBell(); setInterval(poll, 3000); poll();
+</script>
+</body>
+</html>
