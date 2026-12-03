@@ -111,12 +111,16 @@ func downloadsDir() string {
 	id := syscall.GUID{Data1: 0x374DE290, Data2: 0x123F, Data3: 0x4565, Data4: [8]byte{0x91, 0x64, 0x39, 0xC4, 0x92, 0x5E, 0x46, 0x7B}}
 	var p *uint16
 	r, _, _ := procSHGetKnownFolderPath.Call(uintptr(unsafe.Pointer(&id)), 0, 0, uintptr(unsafe.Pointer(&p)))
-	if r != 0 || p == nil {
+	if uint32(r) != 0 || p == nil {
 		if h, err := os.UserHomeDir(); err == nil {
 			return filepath.Join(h, "Downloads")
 		}
 		return ""
 	}
 	defer procCoTaskMemFree.Call(uintptr(unsafe.Pointer(p)))
-	return syscall.UTF16ToString(unsafe.Slice(p, 32768))
+	n := 0
+	for *(*uint16)(unsafe.Add(unsafe.Pointer(p), 2*n)) != 0 {
+		n++
+	}
+	return syscall.UTF16ToString(unsafe.Slice(p, n))
 }

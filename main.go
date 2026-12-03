@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-const appVersion = "0.9.2"
+const appVersion = "0.9.3"
 const (
 	portHelper   = 47831
 	portReceiver = 47832
@@ -269,12 +269,13 @@ func apiState(w http.ResponseWriter, r *http.Request) {
 		js.Receipt = readReceipt(js.TrDir)
 	}
 	okJSON(w, map[string]any{
-		"version":  appVersion,
-		"config":   publicConfig(loadConfig()),
-		"job":      js,
-		"open":     openSessions(),
-		"receipts": receipts(),
-		"update":   updateStatus(),
+		"version":        appVersion,
+		"config":         publicConfig(loadConfig()),
+		"job":            js,
+		"open":           openSessions(),
+		"receipts":       receipts(),
+		"update":         updateStatus(),
+		"preset_missing": presetMissing,
 	})
 }
 

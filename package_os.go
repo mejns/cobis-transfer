@@ -48,7 +48,10 @@ func deliverPackage(p Preset, outDir, base string) int {
 			fmt.Println("Fehler:", err)
 			return 1
 		}
-		tpl, _ = filepath.EvalSymlinks(exe)
+		tpl = exe
+		if r, err := filepath.EvalSymlinks(exe); err == nil {
+			tpl = r
+		}
 	}
 	osSel := pkgOS()
 	if osSel != "windows" && os.Getenv("COBIS_P_VORLAGE") == "" {

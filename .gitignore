@@ -10,3 +10,11 @@
 *.tgz
 *.alt
 *.syso
+*.zip
+*.key
+*.log
+*.tmp
+*.tar.gz
+cobis-einrichtung.json
+config.json
+*token*

@@ -30,7 +30,7 @@ function Status($e) { try { $e.Exception.Response.StatusCode.value__ } catch { 0
 try {
   $tokFile = Join-Path $root '_signatur\github_token.txt'
   if (-not (Test-Path $tokFile)) { Ende "Token fehlt: $tokFile" Red }
-  $script:h = @{ Authorization = 'Bearer ' + (Get-Content $tokFile -Raw).Trim(); Accept = 'application/vnd.github+json'; 'User-Agent' = 'CoBiS-Veroeffentlichen'; 'X-GitHub-Api-Version' = '2022-11-28' }
+  $script:h = @{ Authorization = 'Bearer ' + ('' + (Get-Content $tokFile -Raw)).Trim(); Accept = 'application/vnd.github+json'; 'User-Agent' = 'CoBiS-Veroeffentlichen'; 'X-GitHub-Api-Version' = '2022-11-28' }
 
   $main = Get-Content (Join-Path $root 'main.go') -Raw -Encoding UTF8
   if ($main -notmatch 'const appVersion = "([0-9]+\.[0-9]+\.[0-9]+)"') { Ende 'Version in main.go nicht gefunden.' Red }
@@ -39,7 +39,7 @@ try {
   $notes = if (Test-Path $notesFile) { (Get-Content $notesFile -Encoding UTF8 | Select-Object -First 1).Trim() } else { '' }
   Write-Host "CoBiS-Transfer $tag veröffentlichen" -ForegroundColor Cyan
   Write-Host "  $notes"
-  if ($notes -notmatch ('^' + [regex]::Escape($ver) + ':')) { Write-Host "  Hinweis: release_notes.txt beginnt nicht mit „${ver}:“." -ForegroundColor Yellow }
+  if ($notes -notmatch ('^' + [regex]::Escape($ver) + ':')) { Write-Host ("  Hinweis: release_notes.txt beginnt nicht mit '{0}:'." -f $ver) -ForegroundColor Yellow }
 
   # Tag schon vorhanden?
   $vorhanden = $true
@@ -48,24 +48,27 @@ try {
 
   # Stand auf GitHub
   try { $head = (Api Get "$api/git/ref/heads/main").object.sha }
-  catch { Ende "Repository $repo leer oder nicht erreichbar ($($_.Exception.Message)). Beim Anlegen „Add a README file“ ankreuzen; Token-Zugriff prüfen." Red }
+  catch { Ende "Repository $repo leer oder nicht erreichbar ($($_.Exception.Message)). Beim Anlegen 'Add a README file' ankreuzen; Token-Zugriff prüfen." Red }
   $alt = @{}
   $baseTree = (Api Get "$api/git/commits/$head").tree.sha
   foreach ($e in (Api Get "$api/git/trees/$($baseTree)?recursive=1").tree) { if ($e.type -eq 'blob') { $alt[$e.path] = $e.sha } }
 
-  # Dateien sammeln
-  $ohneOrdner = '^(_signatur|_lokal|Versand|_to_delete|dist|release|vorlage|\.git)/'
-  $ohneDatei  = '(\.exe|\.tgz|\.zip|\.alt|\.syso|\.log|\.tmp|\.key)$|(^|/)(Thumbs\.db|desktop\.ini)$|^(Release_erstellen\.cmd|Release_veroeffentlichen\.(cmd|ps1))$|(^|/)~\$'
+  # Dateien sammeln – nur erlaubte Dateitypen (Positivliste), harte Sperren für Geheimes
+  $ohneOrdner = '^(_signatur|_lokal|Versand|_to_delete|dist|release|vorlage)/|(^|/)\.(?!github/)[^/]+/'
+  $erlaubt    = '\.(go|mod|sum|html|css|js|png|ico|md|yml|yaml|ps1|cmd|sh|txt)$|(^|/)(LICENSE|\.gitignore)$'
+  $verboten   = '(^|/)(cobis-einrichtung\.json|config\.json|hauptkonto\.txt|[^/]*token[^/]*|[^/]*\.key)$|(^|/)~\$'
   $konto = ''
   $kontoDatei = Join-Path $root '_lokal\hauptkonto.txt'
-  if (Test-Path $kontoDatei) { $konto = (Get-Content $kontoDatei -Raw).Trim() }
+  if (Test-Path $kontoDatei) { $konto = ('' + (Get-Content $kontoDatei -Raw)).Trim() }
   $sha1 = [Security.Cryptography.SHA1]::Create()
   $eintraege = @(); $neu = 0
   foreach ($f in Get-ChildItem $root -Recurse -File -Force) {
     $rel = $f.FullName.Substring($root.Length).TrimStart('\').Replace('\', '/')
-    if ($rel -match $ohneOrdner -or $rel -match $ohneDatei) { continue }
+    if ($rel -match $ohneOrdner -or $rel -notmatch $erlaubt -or $rel -match $verboten) { continue }
     $bytes = [IO.File]::ReadAllBytes($f.FullName)
-    if ($konto -and [Text.Encoding]::UTF8.GetString($bytes).Contains($konto)) { Ende "ABBRUCH: $rel enthält den Hetzner-Kontonamen – nicht veröffentlicht." Red }
+    $text = [Text.Encoding]::UTF8.GetString($bytes)
+    if ($konto -and $text.Contains($konto)) { Ende "ABBRUCH: $rel enthält den Hetzner-Kontonamen - nicht veröffentlicht." Red }
+    if ($text -cmatch 'COBIS-[A-Za-z0-9_\-]{40,}' -or $text -cmatch 'gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{20,}') { Ende "ABBRUCH: $rel enthält einen Zugangscode oder Token - nicht veröffentlicht." Red }
     $kopf = [Text.Encoding]::ASCII.GetBytes("blob $($bytes.Length)`0")
     $sha = -join ($sha1.ComputeHash([byte[]]($kopf + $bytes)) | ForEach-Object { $_.ToString('x2') })
     if ($alt[$rel] -ne $sha) {

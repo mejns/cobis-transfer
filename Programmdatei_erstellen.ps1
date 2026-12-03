@@ -8,7 +8,7 @@ $out  = Join-Path $root 'Versand'
 # Hetzner-Hauptkonto: steht nur lokal in _lokal\hauptkonto.txt (nicht im öffentlichen Code).
 $lokal = Join-Path $root '_lokal'
 $kontoDatei = Join-Path $lokal 'hauptkonto.txt'
-if (Test-Path $kontoDatei) { $hauptkonto = (Get-Content $kontoDatei -Raw).Trim() } else { $hauptkonto = '' }
+if (Test-Path $kontoDatei) { $hauptkonto = ('' + (Get-Content $kontoDatei -Raw)).Trim() } else { $hauptkonto = '' }
 if (-not $hauptkonto) {
   $hauptkonto = (Read-Host 'Benutzername des Hetzner-Hauptkontos (z. B. u123456; wird lokal gespeichert)').Trim()
   if ($hauptkonto) { New-Item -ItemType Directory -Force $lokal | Out-Null; Set-Content -Path $kontoDatei -Value $hauptkonto -Encoding ASCII }
@@ -24,7 +24,10 @@ foreach ($k in $ziel.Keys) { $vorlagen[$k] = Join-Path $root $ziel[$k] }
 try {
   [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
   $basis = 'https://github.com/mejns/cobis-updates/releases/latest/download/'
-  $man = Invoke-RestMethod ($basis + 'manifest.json') -TimeoutSec 20
+  $r = Invoke-WebRequest ($basis + 'manifest.json') -UseBasicParsing -TimeoutSec 20
+  $txt = if ($r.Content -is [byte[]]) { [Text.Encoding]::UTF8.GetString($r.Content) } else { [string]$r.Content }
+  $man = $txt | ConvertFrom-Json
+  if (-not $man.version) { throw 'manifest.json unlesbar' }
   if ([version]$man.version -ge $mindest) {
     $vd = Join-Path $vorlageDir $man.version
     New-Item -ItemType Directory -Force $vd | Out-Null
@@ -66,6 +69,7 @@ Write-Host "Ziel:   $out"
 
 do {
   $weiter = 'j'
+  Remove-Item Env:COBIS_P_SPRACHE, Env:COBIS_P_OS, Env:COBIS_P_VORLAGE, Env:COBIS_P_ANZAHL -ErrorAction SilentlyContinue
   Write-Host ''
   $wahl = Read-Host 'Für wen? [1] Station (Sender)  [2] Ralph (Empfänger, Hauptzugang)  [3] Jonas (Beobachter, Hauptzugang)'
   if ($wahl -eq '2' -or $wahl -eq '3') {

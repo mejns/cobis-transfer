@@ -158,7 +158,9 @@ func checkAndUpdate() {
 	if err != nil {
 		return
 	}
-	exe, _ = filepath.EvalSymlinks(exe)
+	if r, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = r
+	}
 	tmp := exe + ".new"
 	if err := download(updateBase+asset, tmp, want); err != nil {
 		os.Remove(tmp)

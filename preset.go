@@ -233,7 +233,9 @@ func handlePreset(isRecv *bool) bool {
 	if err != nil {
 		return false
 	}
-	exe, _ = filepath.EvalSymlinks(exe)
+	if r, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = r
+	}
 	p, size, err := readPreset(exe)
 	if err != nil {
 		logf("Einrichtungsblock: %v", err)
@@ -449,7 +451,9 @@ func ensureIcon(isRecv bool) {
 	if err != nil {
 		return
 	}
-	exe, _ = filepath.EvalSymlinks(exe)
+	if r, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = r
+	}
 	if !strings.EqualFold(filepath.Clean(filepath.Dir(exe)), filepath.Clean(dir)) {
 		return
 	}

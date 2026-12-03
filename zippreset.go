@@ -29,7 +29,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
 	"time"
 )
@@ -180,7 +179,8 @@ func presetBesideExe(exe string) (*Preset, error) {
 	return parsePresetJSON(b)
 }
 
-var tempZipDir = regexp.MustCompile(`(?i)^temp\d*_(.+\.zip)$`)
+// Windows 10: „Temp1_<zip>“, Windows 11: „<GUID>_<zip>.<Zahl>“
+var tempZipDir = regexp.MustCompile(`(?i)^(?:temp\d*_|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}_)(.+?\.zip)(?:\.[0-9a-z]+)?$`)
 
 // zipHintFromDir: ZIP-Name aus dem Temp-Ordner, in den Windows die exe entpackt hat.
 func zipHintFromDir(dir string) string {
@@ -200,49 +200,144 @@ func inTempDir(exe string) bool {
 }
 
 // presetFromZipSearch sucht die ZIP-Datei, aus der die exe gestartet wurde.
-// dirs = Ordner, in denen gesucht wird (Downloads, Desktop, Dokumente …).
-func presetFromZipSearch(exe string, dirs []string) (*Preset, string) {
+// dirs = Ordner, in denen gesucht wird (Downloads, Desktop, Dokumente …),
+// roots = Wurzeln für die begrenzte Tiefensuche (Benutzerordner, OneDrive).
+func presetFromZipSearch(exe string, dirs, roots []string, limit time.Duration) (*Preset, string) {
 	st, err := os.Stat(exe)
 	if err != nil {
 		return nil, ""
 	}
 	exeBase := filepath.Base(exe)
-	// 1. ZIP-Name aus dem Temp-Ordner
-	if hint := zipHintFromDir(filepath.Dir(exe)); hint != "" {
+	match := func(z string) (*Preset, bool) { return zipMatches(z, exeBase, st.Size()) }
+	hint := zipHintFromDir(filepath.Dir(exe))
+	if hint != "" {
+		// 1. ZIP-Name aus dem Temp-Ordner, zuerst in den üblichen Ordnern …
 		for _, d := range dirs {
-			z := filepath.Join(d, hint)
-			if p, ok := zipMatches(z, exeBase, st.Size()); ok {
-				return p, z
+			if p, ok := match(filepath.Join(d, hint)); ok {
+				return p, filepath.Join(d, hint)
 			}
 		}
+		// … dann in Unterordnern (z. B. direkt aus einem Projektordner geöffnet),
+		// begrenzt in Tiefe und Zeit; ein Ordner wird nur einmal durchsucht.
+		var hit *Preset
+		z := findFileBounded(roots, hint, 7, limit, func(path string) bool {
+			if p, ok := match(path); ok {
+				hit = p
+				return true
+			}
+			return false
+		})
+		if hit != nil {
+			return hit, z
+		}
 	}
-	// 2. neueste CoBiS-*.zip, die genau diese exe enthält
-	type cand struct {
-		path string
-		mod  time.Time
-	}
-	var list []cand
+	// 2. Rückfall: CoBiS-*.zip mit genau dieser exe – aber nur, wenn alle passenden
+	//    ZIPs dieselbe Einrichtung enthalten (sonst wäre die Station geraten).
+	var first *Preset
+	var from string
 	seen := map[string]bool{}
 	for _, d := range dirs {
-		m, _ := filepath.Glob(filepath.Join(d, "[Cc][Oo][Bb][Ii][Ss]-*.zip"))
-		for _, z := range m {
-			k := strings.ToLower(z)
-			if seen[k] {
+		entries, _ := os.ReadDir(d)
+		for _, e := range entries {
+			n := strings.ToLower(e.Name())
+			if e.IsDir() || !strings.HasPrefix(n, "cobis-") || !strings.HasSuffix(n, ".zip") {
 				continue
 			}
-			seen[k] = true
-			if fi, err := os.Stat(z); err == nil && fi.Size() < 1<<30 {
-				list = append(list, cand{z, fi.ModTime()})
+			z := filepath.Join(d, e.Name())
+			if seen[strings.ToLower(z)] {
+				continue
+			}
+			seen[strings.ToLower(z)] = true
+			if fi, err := e.Info(); err != nil || fi.Size() > 1<<30 {
+				continue
+			}
+			p, ok := match(z)
+			if !ok {
+				continue
+			}
+			if first == nil {
+				first, from = p, z
+			} else if !presetEqual(*first, *p) {
+				logf("Mehrere passende ZIP-Dateien mit unterschiedlicher Einrichtung (%s, %s) – keine übernommen", from, z)
+				return nil, ""
 			}
 		}
 	}
-	sort.Slice(list, func(i, j int) bool { return list[i].mod.After(list[j].mod) })
-	for _, c := range list {
-		if p, ok := zipMatches(c.path, exeBase, st.Size()); ok {
-			return p, c.path
+	return first, from
+}
+
+// searchRoots: Benutzerordner und OneDrive (ohne doppelte bzw. ineinanderliegende Wurzeln).
+func searchRoots() []string {
+	home, _ := os.UserHomeDir()
+	var out []string
+	for _, r := range []string{os.Getenv("OneDrive"), os.Getenv("OneDriveConsumer"), os.Getenv("OneDriveCommercial"), home} {
+		if r == "" {
+			continue
+		}
+		r = filepath.Clean(r)
+		dup := false
+		for i, o := range out {
+			switch {
+			case strings.EqualFold(o, r), isUnder(r, o):
+				dup = true
+			case isUnder(o, r): // neue Wurzel enthält eine bisherige → ersetzen
+				out[i], dup = r, true
+			}
+		}
+		if !dup {
+			out = append(out, r)
 		}
 	}
-	return nil, ""
+	return out
+}
+
+// isUnder: liegt p innerhalb von dir (ohne Groß/Klein)?
+func isUnder(p, dir string) bool {
+	p, dir = strings.ToLower(filepath.Clean(p)), strings.ToLower(filepath.Clean(dir))
+	return strings.HasPrefix(p, dir+string(filepath.Separator))
+}
+
+// findFileBounded sucht unterhalb der Wurzeln eine Datei mit genau diesem Namen,
+// für die ok() zutrifft (Breitensuche). Übersprungen: AppData, versteckte Ordner,
+// Programmordner, Papierkorb/_to_delete. Abbruch nach Tiefe bzw. Zeit.
+func findFileBounded(roots []string, name string, maxDepth int, limit time.Duration, ok func(string) bool) string {
+	deadline := time.Now().Add(limit)
+	type dirAt struct {
+		path  string
+		depth int
+	}
+	var queue []dirAt
+	for _, r := range roots {
+		queue = append(queue, dirAt{r, 0})
+	}
+	for len(queue) > 0 && time.Now().Before(deadline) {
+		d := queue[0]
+		queue = queue[1:]
+		entries, err := os.ReadDir(d.path)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			n := e.Name()
+			if !e.IsDir() {
+				if strings.EqualFold(n, name) {
+					if p := filepath.Join(d.path, n); ok(p) {
+						return p
+					}
+				}
+				continue
+			}
+			if d.depth+1 > maxDepth || strings.HasPrefix(n, ".") || strings.HasPrefix(n, "$") || e.Type()&os.ModeSymlink != 0 {
+				continue
+			}
+			switch strings.ToLower(n) {
+			case "appdata", "node_modules", "windows", "program files", "program files (x86)", "programdata", "_to_delete":
+				continue
+			}
+			queue = append(queue, dirAt{filepath.Join(d.path, n), d.depth + 1})
+		}
+	}
+	return ""
 }
 
 // zipSearchDirs: typische Ablageorte für heruntergeladene Dateien.
@@ -263,7 +358,7 @@ func zipSearchDirs() []string {
 	}
 	add(downloadsDir())
 	home, _ := os.UserHomeDir()
-	for _, base := range []string{home, os.Getenv("OneDrive"), os.Getenv("OneDriveConsumer")} {
+	for _, base := range []string{home, os.Getenv("OneDrive"), os.Getenv("OneDriveConsumer"), os.Getenv("OneDriveCommercial")} {
 		if base == "" {
 			continue
 		}
@@ -290,5 +385,17 @@ func findExternalPreset(exe string) (*Preset, string) {
 	if !inTempDir(exe) {
 		return nil, ""
 	}
-	return presetFromZipSearch(exe, zipSearchDirs())
+	fmt.Println(tr("Suche die Einrichtung …", "Looking for the setup …"))
+	dirs := zipSearchDirs()
+	p, from := presetFromZipSearch(exe, dirs, searchRoots(), 12*time.Second)
+	if p == nil {
+		logf("Keine Einrichtung gefunden: exe in %s, ZIP-Name %q, gesucht in %s", filepath.Dir(exe), zipHintFromDir(filepath.Dir(exe)), strings.Join(dirs, "; "))
+		fmt.Println(tr("Einrichtung nicht gefunden. Bitte die ZIP-Datei mit Rechtsklick → „Alle extrahieren“ entpacken und CoBiS-Sender.exe aus dem entpackten Ordner starten.",
+			"Setup not found. Please right-click the ZIP file → “Extract all” and start CoBiS-Sender.exe from the extracted folder."))
+		presetMissing = true
+	}
+	return p, from
 }
+
+// presetMissing: aus einem ZIP gestartet, aber keine Einrichtung gefunden (Hinweis in der Oberfläche).
+var presetMissing bool

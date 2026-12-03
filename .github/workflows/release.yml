@@ -53,6 +53,8 @@ jobs:
         run: |
           test -z "$(gofmt -l .)" || { gofmt -l .; echo "::error::gofmt"; exit 1; }
           go vet ./...
+          GOOS=windows go vet ./...
+          GOOS=darwin go vet ./...
           go test -count=1 ./...
 
       - name: Bauen
@@ -163,21 +165,34 @@ jobs:
           COBIS_UPDATE_KEY: ${{ secrets.COBIS_UPDATE_KEY }}
           VERSION: ${{ needs.build.outputs.version }}
         run: |
-          notes=$(head -n1 release_notes.txt | sed "s/^$VERSION:[[:space:]]*//")
+          notes=$(head -n1 release_notes.txt | tr -d '\r' | sed '1s/^\xEF\xBB\xBF//' | sed "s/^$VERSION:[[:space:]]*//")
           [ "${{ needs.sign.result }}" = success ] || notes="$notes (Windows unsigniert)"
           echo "$notes" > notes.txt
           go run ./tools/release -dir rel -version "$VERSION" -notes "$notes"
           ls -l rel
           test "$(ls rel | wc -l)" -eq 6
 
+      # Wiederholbar: gibt es das Release schon (z. B. nach „Re-run“), werden nur die Dateien ersetzt.
       - name: Release auf der Download-Seite (dieses Repository)
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: v${{ needs.build.outputs.version }}
-        run: gh release create "$TAG" rel/* --repo "$GITHUB_REPOSITORY" --title "$TAG" --notes-file notes.txt --verify-tag
+        run: |
+          R="$GITHUB_REPOSITORY"
+          if gh release view "$TAG" --repo "$R" >/dev/null 2>&1; then
+            gh release upload "$TAG" rel/* --repo "$R" --clobber
+          else
+            gh release create "$TAG" rel/* --repo "$R" --title "$TAG" --notes-file notes.txt --verify-tag
+          fi
 
       - name: Release für das Auto-Update (mejns/cobis-updates)
         env:
           GH_TOKEN: ${{ secrets.COBIS_UPDATES_TOKEN }}
           TAG: v${{ needs.build.outputs.version }}
-        run: gh release create "$TAG" rel/* --repo mejns/cobis-updates --title "$TAG" --notes-file notes.txt --latest
+        run: |
+          R=mejns/cobis-updates
+          if gh release view "$TAG" --repo "$R" >/dev/null 2>&1; then
+            gh release upload "$TAG" rel/* --repo "$R" --clobber
+          else
+            gh release create "$TAG" rel/* --repo "$R" --title "$TAG" --notes-file notes.txt --latest
+          fi

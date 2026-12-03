@@ -116,6 +116,7 @@
 
   <!-- Auswahl & Start -->
   <section id="pick" class="card hidden">
+    <div id="zipHint" class="error hidden" style="margin-bottom:12px" data-en="Setup not found. Please close this window, right-click the ZIP file → “Extract all” and start CoBiS-Sender.exe from the extracted folder.">Einrichtung nicht gefunden. Bitte dieses Fenster schließen, die ZIP-Datei mit Rechtsklick → „Alle extrahieren“ entpacken und CoBiS-Sender.exe aus dem entpackten Ordner starten.</div>
     <div id="diskHint" class="error hidden" style="margin-bottom:12px"></div>
     <div class="steps"><span class="on" data-en="1 · Choose card">1 · Karte wählen</span><span data-en="2 · Convert &amp; upload">2 · Umwandeln &amp; Hochladen</span><span data-en="3 · At CoBiS">3 · Bei CoBiS</span></div>
     <div id="resumeBanner" class="banner hidden"></div>
@@ -371,6 +372,7 @@ function render(){
   $("hdrEdit").classList.toggle("hidden", !c.station_code);
   const active = ["scan","convert"].includes(j.phase) || (!resetLocal && ["done","stopped","error"].includes(j.phase) && j.source);
   const needSetup = (!c.station_code || !c.cloud_ok || !c.target_dir || editing) && !skipSetup;
+  $("zipHint").classList.toggle("hidden", !state.preset_missing);
   $("diskHint").classList.toggle("hidden", !!c.target_ok);
   $("diskHint").textContent = c.target_dir ? T("Die bisher gewählte Festplatte (", "The hard drive chosen so far (") + c.target_dir + T(") ist gerade nicht angeschlossen. Bitte anschließen – oder oben rechts unter „Einstellungen“ eine andere wählen.", ") is not connected right now. Please connect it – or choose another one under “Settings” at the top right.")
                                            : T("Noch keine externe Festplatte gewählt. Bitte anschließen und oben rechts unter „Einstellungen“ auswählen.", "No external hard drive chosen yet. Please connect it and choose it under “Settings” at the top right.");
