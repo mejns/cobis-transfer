@@ -47,7 +47,7 @@ type updateManifest struct {
 
 var (
 	updMu     sync.Mutex
-	updStatus = tr("noch nicht geprüft", "not checked yet")
+	updStatus string // leer = noch nicht geprüft
 )
 
 func setUpdStatus(s string) {
@@ -60,6 +60,9 @@ func setUpdStatus(s string) {
 func updateStatus() string {
 	updMu.Lock()
 	defer updMu.Unlock()
+	if updStatus == "" {
+		return tr("noch nicht geprüft", "not checked yet")
+	}
 	return updStatus
 }
 

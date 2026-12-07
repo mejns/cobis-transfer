@@ -24,20 +24,9 @@ Volunteers do not download the program here. They receive a ready-to-use package
 
 Windows: open the ZIP file and double-click `CoBiS-Sender.exe`. The program installs itself to `%LOCALAPPDATA%\CoBiS`, creates a desktop shortcut and starts.
 
-## Code signing policy
+## Code signing
 
-Windows releases: Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
-
-- All Windows program files are built from this repository by GitHub Actions (`.github/workflows/release.yml`) and only these build artifacts are submitted for signing.
-- Every signing request is manually approved.
-- macOS and Linux files are not signed.
-
-Team roles:
-
-- Committers and reviewers: [Jonas Buddemeier (@mejns)](https://github.com/mejns)
-- Approvers: [Jonas Buddemeier (@mejns)](https://github.com/mejns)
-
-All team members use multi-factor authentication for GitHub and SignPath.
+The Windows program is currently **not code-signed**. On first start Windows SmartScreen may show “Windows protected your PC” – click “More info” → “Run anyway”. All program files are built from this repository by GitHub Actions (`.github/workflows/release.yml`); the SHA-256 checksums are listed in `manifest.json` of each release, which is signed with the project's update key (Ed25519) and verified by the program before every automatic update.
 
 ## Privacy policy
 
@@ -83,6 +72,6 @@ Third-party components: [mewkiz/flac](https://github.com/mewkiz/flac), mewkiz/pk
 **CoBiS-Transfer** bringt die Aufnahmen der CoBiS-Stationen (Song Meter Mini) von der Speicherkarte ins Projektarchiv: Karte nur lesen → defekte WAV-Dateien reparieren → verlustfrei nach FLAC umwandeln → in den CoBiS-Cloudspeicher hochladen → beim Archiv auf zwei Platten sichern und prüfen → Quittung an den Helfer.
 
 - **Rollen:** Sender (Helferinnen und Helfer), Empfänger (Projektarchiv), Beobachter (Koordination).
-- **Code signing policy:** Windows-Dateien: Free code signing provided by SignPath.io, certificate by SignPath Foundation. Gebaut ausschließlich per GitHub Actions aus diesem Repository; jede Signierung wird manuell freigegeben. Autor, Prüfer und Freigeber: Jonas Buddemeier (@mejns).
+- **Signatur:** Die Windows-Datei ist derzeit nicht signiert (SmartScreen: „Weitere Informationen“ → „Trotzdem ausführen“). Gebaut wird ausschließlich per GitHub Actions aus diesem Repository; Updates prüft das Programm über ein signiertes Manifest.
 - **Datenschutz:** Das Programm überträgt nur, was der Nutzer startet: Aufnahmen, Bericht und Status (Station, freiwillig angegebener Name, Fortschritt) an den CoBiS-Speicher bei Hetzner (Deutschland/Finnland); Update-Prüfung bei GitHub (IP-Adresse). Keine Analyse, keine Werbung.
 - **Deinstallation (Windows):** Fenster schließen, Ordner `%LOCALAPPDATA%\CoBiS` und `%APPDATA%\CoBiS-Transfer` löschen, Verknüpfungen auf dem Desktop und im Startmenü löschen.

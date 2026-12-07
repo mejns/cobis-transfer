@@ -149,6 +149,9 @@ func EncodeFlac(src string, wi *WavInfo, dst string, origName string, onRead pro
 	if err := enc.Close(); err != nil {
 		return nil, err
 	}
+	if err := fixStreamInfoMinBlock(dst); err != nil {
+		return nil, err
+	}
 	size, sum, err := hashFile(dst)
 	if err != nil {
 		return nil, err
@@ -170,6 +173,31 @@ func decodeSample(b []byte, bits int) int32 {
 		return v
 	}
 	return 0
+}
+
+// fixStreamInfoMinBlock: Der mewkiz-Encoder trägt beim Schließen die Größe des
+// (kürzeren) letzten Blocks als kleinste Blockgröße ins STREAMINFO ein. Dann
+// halten manche Leser (u. a. die PAM Workbench) die Datei für eine FLAC mit
+// variabler Blockgröße und können nicht gezielt hineinspringen. libFLAC schreibt
+// bei fester Blockgröße immer min = max = konfigurierte Blockgröße, auch bei
+// kurzen Dateien (RFC 9639: min/max ohne den letzten Block). Bytes 8–11.
+func fixStreamInfoMinBlock(path string) error {
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return err
+	}
+	var b [4]byte
+	binary.BigEndian.PutUint16(b[0:], blockSize)
+	binary.BigEndian.PutUint16(b[2:], blockSize)
+	if _, err := f.WriteAt(b[:], 8); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
 }
 
 // metadataBlocks: Tags + Original-RIFF-Chunks im Format von „flac --keep-foreign-metadata“.

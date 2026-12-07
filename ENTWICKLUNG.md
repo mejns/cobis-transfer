@@ -63,16 +63,16 @@ Speicher: WebDAV (geplant Hetzner Storage Box; jeder WebDAV-Speicher geht). Code
 - Tests: `go test -run 'TestCloud|TestDav' .` (lokaler Ordner und echter WebDAV-Server im Test).
 
 ## Windows-Paket als ZIP + Code-Signatur (ab v0.9.2, 02.12.2026)
-- Die Windows-exe wird über SignPath signiert (Zertifikat der SignPath Foundation). Eine signierte Datei darf nicht verändert werden → kein angehängter Block mehr unter Windows.
+- ZIP statt angehängtem Block, damit die exe unverändert bleibt (Voraussetzung für eine spätere Signatur; derzeit unsigniert).
 - Programmdatei_erstellen erzeugt für Windows `Versand\CoBiS-Sender_S11_Norderney.zip` mit `CoBiS-Sender.exe` (unverändert) + `cobis-einrichtung.json` (gleicher Inhalt wie früher der Block). Empfänger/Beobachter: `CoBiS-Empfaenger.zip` / `CoBiS-Beobachter.zip`.
 - Start (`zippreset.go`): Block (alt/Linux) → Mac-App-Paket → `cobis-einrichtung.json` neben der exe → läuft die exe aus einem Temp-Ordner (Doppelklick direkt im geöffneten ZIP), wird die ZIP gesucht: Name aus dem Temp-Ordner (`Temp1_<zip>`), sonst neueste `CoBiS-*.zip` mit genau dieser exe (Name + Größe) in Downloads (echter Download-Ordner per Windows-API), Desktop, Dokumente (auch OneDrive), Benutzerordner. Danach Installation wie bisher. Die installierte Kopie sucht nicht.
 - Vorlagen: Programmdatei_erstellen lädt die veröffentlichten Programmdateien des neuesten Releases (ab 0.9.2) nach `vorlage\<Version>\` (SHA-256 gegen manifest.json geprüft), sonst `dist\`.
 - Hetzner-Hauptkonto steht nur lokal in `_lokal\hauptkonto.txt` (wird beim ersten Start des Scripts abgefragt).
 
-## Veröffentlichen (ab v0.9.2): GitHub Actions + SignPath
+## Veröffentlichen (ab v0.9.2): GitHub Actions (SignPath abgelehnt 03.12.2026)
 - `Veroeffentlichen.cmd` (Jonas, Doppelklick): lädt den Quellcode über die GitHub-API nach `mejns/cobis-transfer` (ohne `_signatur`, `_lokal`, `Versand`, `_to_delete`, `dist`, `release`, `vorlage`, Programmdateien) und setzt den Tag `v<appVersion>`. Kurzbeschreibung kommt aus `release_notes.txt`. Kein git nötig; Token aus `_signatur\github_token.txt`.
 - `.github/workflows/release.yml`: Tag → Version prüfen (Tag = appVersion) → `go vet` + Tests (inkl. lang_test) → Build Windows/Mac/Linux mit Datei-Metadaten (go-winres: Produktname CoBiS-Transfer, Version) → Windows-exe an SignPath (wartet auf Jonas' Freigabe) → `manifest.json` mit Secret `COBIS_UPDATE_KEY` signieren (`tools/release`) → Release in `mejns/cobis-transfer` (Download-Seite) und `mejns/cobis-updates` (Auto-Update, Secret `COBIS_UPDATES_TOKEN`).
-- Solange die SignPath-Secrets fehlen, wird unsigniert veröffentlicht (Übergangszeit).
+- SignPath Foundation hat den Antrag am 03.12.2026 abgelehnt (zu wenig öffentliche Sichtbarkeit; erneut bewerben möglich). Signatur muss kostenlos bleiben → Windows unsigniert. Der sign-Job bleibt im Workflow, läuft aber nur, wenn die Variable SIGNPATH_ORGANIZATION_ID gesetzt ist.
 - Alter Weg (Release_erstellen + Release_veroeffentlichen) bleibt bis zum ersten erfolgreichen Lauf als Notlösung liegen.
 
 ## Fertig eingerichtete Programmdateien (ab v0.8.0, 30.11.2026)
@@ -171,4 +171,4 @@ Test mit eigenen Daten: `CT_SRC=<Kartenordner> CT_OUT=<Ziel> go test -count=1 -r
 3. ✓ Empfänger lädt aus der Cloud und löscht nach Sicherung (v0.8.0). Offen: Eintrag in die Google-Tabelle, Beobachter-Modus für Jonas.
 4. Wartungserinnerung per Google-Apps-Script in der Standorttabelle.
 5. ✓ Stationsliste nach Tabelle (30.11.2026): Alfsee = S32 (ALF), Usedom = S22 (USD). Fehmarn ohne Koordinaten.
-6. Windows-Signatur über SignPath (ab v0.9.2 vorbereitet); macOS weiterhin unsigniert.
+6. Windows-Signatur: SignPath-Antrag abgelehnt (03.12.2026), muss kostenlos bleiben → derzeit unsigniert. Option: Microsoft Store (MSIX, kostenlos signiert) – großer Umbau.
