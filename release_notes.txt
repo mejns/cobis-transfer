@@ -1,1 +1,1 @@
-0.9.5: FLAC-Dateien tragen jetzt feste Blockgröße im Dateikopf, damit die PAM Workbench darin springen kann; außerdem (aus 0.9.4) Hinweis zur fehlenden Signatur in der Beschreibung, Update-Anzeige gleich in der richtigen Sprache
+0.9.6: Scharfes Logo überall (Desktop, Startmenü, Programmoberfläche, alle Größen); Stationskürzel mit führender Null im Rekordernamen (z. B. -S05) werden richtig erkannt; Windows-ZIP enthält eine Kurzanleitung (LIESMICH.txt/README.txt) mit Hinweisen zu Windows-Warnung und Smart App Control

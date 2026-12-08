@@ -31,6 +31,22 @@ func TestWinZipPackageAndSearch(t *testing.T) {
 	if err != nil || q == nil || !presetEqual(*q, p) || !bytes.Equal(exe, bin) {
 		t.Fatalf("zip: %+v %v exeOK=%v", q, err, bytes.Equal(exe, bin))
 	}
+	if !bytes.Contains(zb, []byte("README.txt")) {
+		t.Fatal("README.txt fehlt im englischen ZIP")
+	}
+	for _, c := range []struct {
+		p          Preset
+		name, want string
+	}{
+		{Preset{Role: "sender", Lang: "de"}, "LIESMICH.txt", "Smart App Control"},
+		{Preset{Role: "sender", Lang: "en"}, "README.txt", "Smart App Control"},
+		{Preset{Role: "beobachter"}, "LIESMICH.txt", "CoBiS-Beobachter.exe"},
+	} {
+		n, d := readmeFor(c.p)
+		if n != c.name || !bytes.Contains(d, []byte(c.want)) || !bytes.Contains(d, []byte("\r\n")) || bytes.Contains(bytes.ReplaceAll(d, []byte("\r\n"), nil), []byte("\n")) {
+			t.Fatalf("Anleitung %+v: %s", c.p, n)
+		}
+	}
 
 	// Vorlage mit angehängtem Block wird abgelehnt
 	withBlock := filepath.Join(dir, "alt.exe")

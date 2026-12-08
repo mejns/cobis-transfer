@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-const appVersion = "0.9.5"
+const appVersion = "0.9.6"
 const (
 	portHelper   = 47831
 	portReceiver = 47832
@@ -90,19 +90,17 @@ func main() {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/logo-") {
+			serveLogo(w, r)
+			return
+		}
 		b, _ := uiFS.ReadFile(page)
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Write(b)
 	})
-	for _, img := range []string{"logo.png", "favicon.png"} {
-		name := img
-		mux.HandleFunc("/"+name, func(w http.ResponseWriter, r *http.Request) {
-			b, _ := uiFS.ReadFile("ui/" + name)
-			w.Header().Set("Content-Type", "image/png")
-			w.Write(b)
-		})
-	}
+	mux.HandleFunc("/logo.png", serveLogo)
+	mux.HandleFunc("/favicon.png", serveLogo)
 	mux.HandleFunc("/api/pickdir", func(w http.ResponseWriter, r *http.Request) {
 		var req struct{ Title, Start string }
 		json.NewDecoder(r.Body).Decode(&req)

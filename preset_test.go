@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"encoding/binary"
+	pngpkg "image/png"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -94,7 +96,24 @@ func TestIco(t *testing.T) {
 		t.Fatal(err)
 	}
 	ico := icoFromPNG(png)
-	if len(ico) != len(png)+22 || ico[2] != 1 || ico[4] != 1 || !bytes.Equal(ico[22:30], png[:8]) {
-		t.Fatal("ICO-Kopf falsch")
+	n := int(binary.LittleEndian.Uint16(ico[4:]))
+	if ico[2] != 1 || n != len(icoSizes) {
+		t.Fatalf("ICO-Kopf falsch: %d Bilder", n)
+	}
+	for i := 0; i < n; i++ {
+		e := ico[6+16*i:]
+		w := int(e[0])
+		if w == 0 {
+			w = 256
+		}
+		size := int(binary.LittleEndian.Uint32(e[8:]))
+		off := int(binary.LittleEndian.Uint32(e[12:]))
+		if w != icoSizes[i] || off+size > len(ico) || !bytes.Equal(ico[off:off+8], png[:8]) {
+			t.Fatalf("Eintrag %d (%d px) falsch", i, w)
+		}
+		cfg, err := pngpkg.DecodeConfig(bytes.NewReader(ico[off : off+size]))
+		if err != nil || cfg.Width != w || cfg.Height != w {
+			t.Fatalf("Eintrag %d: Bild %dx%d, erwartet %d (%v)", i, cfg.Width, cfg.Height, w, err)
+		}
 	}
 }

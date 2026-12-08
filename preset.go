@@ -294,7 +294,7 @@ func handlePreset(isRecv *bool) bool {
 		label = "CoBiS-Empfänger"
 	}
 	if png, err := uiFS.ReadFile("ui/logo.png"); err == nil {
-		os.WriteFile(filepath.Join(dir, "CoBiS.ico"), icoFromPNG(png), 0o644)
+		os.WriteFile(filepath.Join(dir, icoName), icoFromPNG(png), 0o644)
 	}
 	if err := makeShortcuts(target, label); err != nil {
 		logf("Verknüpfung: %v", err)
@@ -428,20 +428,9 @@ func runPackageMulti(outDir string) int {
 	return deliverPackage(p, outDir, strings.TrimSuffix(name, exeSuffix))
 }
 
-// icoFromPNG: ICO-Datei mit eingebettetem PNG (Windows Vista+).
-func icoFromPNG(png []byte) []byte {
-	var b bytes.Buffer
-	binary.Write(&b, binary.LittleEndian, [3]uint16{0, 1, 1})
-	b.Write([]byte{0, 0, 0, 0}) // 256×256, keine Palette
-	binary.Write(&b, binary.LittleEndian, [2]uint16{1, 32})
-	binary.Write(&b, binary.LittleEndian, [2]uint32{uint32(len(png)), 22})
-	b.Write(png)
-	return b.Bytes()
-}
-
-// ensureIcon: Läuft das Programm aus dem Installationsordner und fehlt dort noch das
-// Logo, wird CoBiS.ico abgelegt und die Verknüpfungen (Desktop, Startmenü) werden
-// mit Logo neu angelegt – einmalig, auch für ältere Installationen nach einem Update.
+// ensureIcon: Läuft das Programm aus dem Installationsordner, wird einmalig je Rolle
+// das mehrstufige Logo (icoName) abgelegt und die Verknüpfungen (Desktop, Startmenü)
+// werden damit neu angelegt – auch für ältere Installationen nach einem Update.
 func ensureIcon(isRecv bool) {
 	dir := installDir()
 	if dir == "" {
@@ -464,11 +453,11 @@ func ensureIcon(isRecv bool) {
 		label = "CoBiS-Empfänger"
 	}
 	// Merker je Rolle: Sender, Empfänger und Beobachter teilen sich den Ordner.
-	mark := filepath.Join(dir, "logo_"+strings.TrimPrefix(installedName(isRecv), "CoBiS-")+".ok")
+	mark := filepath.Join(dir, "logo2_"+strings.TrimPrefix(installedName(isRecv), "CoBiS-")+".ok")
 	if _, err := os.Stat(mark); err == nil {
 		return
 	}
-	ico := filepath.Join(dir, "CoBiS.ico")
+	ico := filepath.Join(dir, icoName)
 	if _, err := os.Stat(ico); err != nil {
 		png, err := uiFS.ReadFile("ui/logo.png")
 		if err != nil {

@@ -77,7 +77,7 @@ func installDir() string {
 func makeShortcuts(target, label string) error {
 	ps := `$ws = New-Object -ComObject WScript.Shell
 foreach ($d in @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs'))) {
-  if ($d) { $s = $ws.CreateShortcut((Join-Path $d $env:COBIS_LABEL) + '.lnk'); $s.TargetPath = $env:COBIS_TARGET; $s.WorkingDirectory = Split-Path $env:COBIS_TARGET; $ico = Join-Path (Split-Path $env:COBIS_TARGET) 'CoBiS.ico'; if (Test-Path $ico) { $s.IconLocation = $ico + ',0' } else { $s.IconLocation = $env:COBIS_TARGET + ',0' }; $s.Save() }
+  if ($d) { $s = $ws.CreateShortcut((Join-Path $d $env:COBIS_LABEL) + '.lnk'); $s.TargetPath = $env:COBIS_TARGET; $s.WorkingDirectory = Split-Path $env:COBIS_TARGET; $ico = Join-Path (Split-Path $env:COBIS_TARGET) 'CoBiS_logo.ico'; if (Test-Path $ico) { $s.IconLocation = $ico + ',0' } else { $s.IconLocation = $env:COBIS_TARGET + ',0' }; $s.Save() }
 }`
 	cmd := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", ps)
 	cmd.Env = append(os.Environ(), "COBIS_TARGET="+target, "COBIS_LABEL="+label)

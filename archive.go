@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -35,6 +36,10 @@ var stationKuerzel = map[string]string{
 // „SMMK10-S10“ → S10. Der Rekordername (SMMK…) sagt nichts über die Station aus.
 func stationOfRecorder(rcd string) string {
 	if m := stationInName.FindStringSubmatch(rcd); m != nil {
+		// Führende Nullen weg: Rekorder heißen teils „-S05“, intern gilt „S5“.
+		if n, err := strconv.Atoi(m[1][1:]); err == nil {
+			return "S" + strconv.Itoa(n)
+		}
 		return strings.ToUpper(m[1])
 	}
 	return ""

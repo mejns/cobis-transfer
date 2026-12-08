@@ -47,7 +47,8 @@ func zipExeName(role string) string {
 	return "CoBiS-Sender.exe"
 }
 
-// writeWinPackage schreibt <dst>.zip mit der unveränderten exe und der Einrichtung.
+// writeWinPackage schreibt <dst>.zip mit der unveränderten exe, der Einrichtung
+// und einer Kurzanleitung (LIESMICH.txt bzw. README.txt).
 func writeWinPackage(tpl, dst string, p Preset) (string, error) {
 	if q, _, err := readPreset(tpl); err != nil {
 		return "", err
@@ -60,12 +61,13 @@ func writeWinPackage(tpl, dst string, p Preset) (string, error) {
 	}
 	js, _ := json.MarshalIndent(p, "", "  ")
 	exeName := zipExeName(p.Role)
+	rmName, rmText := readmeFor(p)
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
 	for _, f := range []struct {
 		name string
 		data []byte
-	}{{exeName, bin}, {presetFileName, js}} {
+	}{{exeName, bin}, {presetFileName, js}, {rmName, rmText}} {
 		h := &zip.FileHeader{Name: f.name, Method: zip.Deflate, Modified: time.Now()}
 		h.SetMode(0o644)
 		w, err := zw.CreateHeader(h)
