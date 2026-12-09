@@ -9,8 +9,12 @@ package main
 // Download aus der Cloud (WebDAV) dazu.
 
 import (
+	"bytes"
+	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -47,8 +51,8 @@ type RecvSession struct {
 	HelperUpdate string    `json:"aktualisiert_helfer"`
 	TotalFiles   int       `json:"dateien_gesamt"`
 	Arrived      int       `json:"angekommen"`
-	Secured      int       `json:"gesichert"`
-	Secured2     int       `json:"gesichert2"`
+	Secured      int       `json:"gesichert"`  // auf mindestens einer Platte
+	Secured2     int       `json:"gesichert2"` // auf Platte 2
 	Unusable     int       `json:"unbrauchbar"`
 	Repaired     int       `json:"repariert"`
 	BadCopies    int       `json:"pruefsummenfehler"`
@@ -57,10 +61,13 @@ type RecvSession struct {
 	FirstSeen    time.Time `json:"zuerst_gesehen"`
 	Complete     bool      `json:"komplett"`
 	Note         string    `json:"hinweis"`
-	Uploaded     int       `json:"hochgeladen"` // vom Helfer in der Cloud angekommen (inkl. schon gesicherter)
-	NoDisk1      bool      `json:"platte1_fehlt"`
-	CloudWait    bool      `json:"cloud_wartet"`
+	Uploaded     int       `json:"hochgeladen"`     // vom Helfer in der Cloud angekommen (inkl. schon gesicherter)
+	Secured1     int       `json:"gesichert1"`      // auf Platte 1 (Gesichert: auf mind. einer Platte; Secured2: auf Platte 2)
+	Both         int       `json:"gesichert_beide"` // auf beiden Platten
+	NoDisk       bool      `json:"keine_platte"`    // keine Platte angeschlossen
 	Folder       string    `json:"ordner"`
+	Notified     bool      `json:"komplett_gemeldet,omitempty"` // „komplett“ schon einmal gemeldet
+	Format       int       `json:"format,omitempty"`            // 2 = ab 0.9.8 (gleichwertige Platten)
 }
 
 type RecvEvent struct {
@@ -90,9 +97,16 @@ type Receiver struct {
 	conflicts map[string]Conflict
 	announced map[string]bool
 	inbox     string
-	evChanged bool       // Verlauf seit letzter Veröffentlichung geändert
-	ralph     *RalphInfo // nur Beobachter: letzte Meldung von Ralphs Empfänger
-	cloud     *CloudInfo // Was liegt gerade in der Cloud (ab 0.8.7)
+	evChanged bool                // Verlauf seit letzter Veröffentlichung geändert
+	ralph     *RalphInfo          // nur Beobachter: letzte Meldung von Ralphs Empfänger
+	cloud     *CloudInfo          // Was liegt gerade in der Cloud (ab 0.8.7)
+	seen      map[string]Conflict // Konflikte des laufenden Durchlaufs
+	singles   singleStats         // Dateien nur auf einer Platte
+	synced    bool                // Stand aus der Cloud übernommen, seit dieser Rechner aktiv ist
+	formers   []string            // angeschlossene frühere Platten (nur Quelle)
+	evGen     int                 // zählt hoch, wenn der Verlauf zusammengeführt wurde
+	erbe      [2]string           // je Linie: Seriennummer der vollen Vorgängerin, deren Liste gilt
+	attached  [2]string           // Platten-ID der zuletzt angeschlossenen Platten (für die Stichprobe)
 }
 
 var recv = &Receiver{sessions: map[string]*RecvSession{}}
@@ -155,17 +169,29 @@ func (r *Receiver) Snapshot() map[string]any {
 	}
 	sort.Slice(cl, func(a, b int) bool { return cl[a].ID < cl[b].ID })
 	return map[string]any{
-		"conflicts":  cl,
-		"sessions":   list,
-		"events":     lastEvents(r.events, 1000),
-		"busy":       r.busy,
-		"disks":      r.disk,
-		"inbox":      r.inbox,
-		"last_scan":  r.lastScan.Format("15:04:05"),
-		"beobachter": observer,
-		"ralph":      r.ralph,
-		"cloud":      r.cloud,
+		"conflicts":   cl,
+		"sessions":    list,
+		"events":      lastEvents(r.events, 1000),
+		"busy":        r.busy,
+		"disks":       r.disk,
+		"inbox":       r.inbox,
+		"last_scan":   r.lastScan.Format("15:04:05"),
+		"beobachter":  observer,
+		"ralph":       r.ralph,
+		"cloud":       r.cloud,
+		"einzel":      r.singles,
+		"fruehere":    r.formers,
+		"verlauf_gen": r.evGen,
+		"erbe":        r.erbe,
+		"sperre":      lockForeign(), // anderer Rechner arbeitet → hier nur Anzeige
+		"rechner":     hostName(),
 	}
+}
+
+func (r *Receiver) setBusy(s string) {
+	r.mu.Lock()
+	r.busy = s
+	r.mu.Unlock()
 }
 
 // Loop prüft regelmäßig die Cloud (bzw. den Eingangsordner).
@@ -203,90 +229,332 @@ func diskOK(p string) (string, bool) {
 	return "ok", true
 }
 
-// findSessions: Ordner mit status.json oder state.jsonl (bis 3 Ebenen tief).
-func findSessions(root string) []string {
-	var out []string
-	var walk func(dir string, depth int)
-	walk = func(dir string, depth int) {
-		if _, err := os.Stat(filepath.Join(dir, "state.jsonl")); err == nil {
-			out = append(out, dir)
-			return
-		}
-		if _, err := os.Stat(filepath.Join(dir, "status.json")); err == nil {
-			out = append(out, dir)
-			return
-		}
-		if depth == 0 {
-			return
-		}
-		ents, _ := os.ReadDir(dir)
-		for _, e := range ents {
-			if e.IsDir() && !strings.HasPrefix(e.Name(), ".") {
-				walk(filepath.Join(dir, e.Name()), depth-1)
-			}
-		}
-	}
-	walk(root, 3)
-	return out
-}
+func (r *Receiver) scanOnce() (more bool) { return r.scan(false) }
 
-func (r *Receiver) scanOnce() (more bool) {
+// scan: ein Durchlauf. force: Sperre übernehmen (Knopf „Hier übernehmen“).
+func (r *Receiver) scan(force bool) (more bool) {
+	if observer {
+		return false // der Beobachter liest nur (observeLoop)
+	}
 	scanMu.Lock()
 	defer scanMu.Unlock()
 	cfg := loadRecvConfig()
-	var s1, s2 diskState
-	cfg, s1, s2 = r.checkDisks(cfg)
-	d1, ok1 := s1.Msg, s1.OK
-	d2, ok2 := s2.Msg, s2.OK
-	if ok1 && isDriveRoot(cfg.Disk1) {
-		d1, ok1 = "wähl einen Unterordner (z. B. E:\\CoBiS_Audio), nicht das ganze Laufwerk", false
-	}
-	if ok1 && ok2 && sameDisk(cfg.Disk1, cfg.Disk2) {
-		d2, ok2 = "gleiche Festplatte wie Platte 1 – wähl eine andere", false
-	}
-	if ok2 && isDriveRoot(cfg.Disk2) {
-		d2, ok2 = "wähl einen Unterordner (z. B. F:\\CoBiS_Audio), nicht das ganze Laufwerk", false
-	}
+	scanStart := timeNow().Truncate(time.Second) // Ledger-Zeiten haben Sekundengenauigkeit
 	r.mu.Lock()
-	r.disk = [2]string{d1, d2}
 	r.lastScan = time.Now()
 	r.mu.Unlock()
-	if !cfg.Cloud.Empty() {
-		defer r.publish(cfg)
-		defer r.surveyCloud(cfg, false)
-		if !ok1 {
-			r.setInbox("verbunden – wartet auf Platte 1")
-			return false
-		}
-		sessions, m, err := r.syncCloud(cfg)
-		if err != nil {
-			r.setInbox("Fehler: " + err.Error())
-			return false
-		}
-		r.setInbox("ok")
-		for _, cs := range sessions {
-			if _, err := os.Stat(filepath.Join(cs.local, "state.jsonl")); err == nil {
-				r.processSession(cs.local, cfg, ok1, ok2)
-			}
-		}
-		r.cleanupCloud(cfg, sessions)
-		r.persist()
-		return m
-	}
-	inboxSt := "ok"
-	if cfg.InboxDir == "" {
-		inboxSt = "nicht eingerichtet"
-	} else if st, err := os.Stat(cfg.InboxDir); err != nil || !st.IsDir() {
-		inboxSt = "Ordner nicht gefunden – wähl ihn über „Wählen …“ auf diesem Rechner"
-	}
-	r.setInbox(inboxSt)
-	if inboxSt != "ok" {
+	if cfg.Cloud.Empty() {
+		r.setInbox("nicht eingerichtet – Cloud-Zugang unter „Einstellungen“ eintragen")
 		return false
 	}
-	for _, dir := range findSessions(cfg.InboxDir) {
-		r.processSession(dir, cfg, ok1, ok2)
+
+	// Zuordnung der Platten: die Cloud gilt (ohne Internet: zuletzt bekannter Stand).
+	var reg *registry
+	regLive, regMissing := false, false
+	rm, err := openRemote(cfg.Cloud)
+	if err != nil {
+		r.setInbox("Fehler: " + err.Error())
+		return false
 	}
-	return false
+	{
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		reg, err = fetchRegistry(ctx, rm)
+		cancel()
+		switch {
+		case err == nil:
+			regLive = true
+		case errors.Is(err, errNotFound):
+			regMissing = true
+		case errors.Is(err, errRegistryBroken):
+			regMissing = true // wird vom aktiven Rechner neu geschrieben (aus dem letzten Stand)
+			reg = loadRegistryCache()
+		default:
+			reg = loadRegistryCache()
+		}
+		if m := reg.readOnly(); m != "" {
+			r.setInbox(m)
+			return false
+		}
+		if reg != nil {
+			cfg = syncCfgFromRegistry(cfg, reg)
+		}
+	}
+	// Platten über ihre Kennungsdatei finden (neuer Rechner, anderer Laufwerksbuchstabe).
+	roots := scanRoots()
+	cfg = r.discoverDisks(cfg, reg, roots)
+	r.noteStrangers(reg, roots)
+	formers := formerLines(reg, roots)
+	var fnames []string
+	for _, f := range formers {
+		fnames = append(fnames, f.name())
+	}
+	r.mu.Lock()
+	r.formers = fnames
+	r.mu.Unlock()
+
+	var s1, s2 diskState
+	cfg, s1, s2 = r.checkDisks(cfg)
+	msg := [2]string{s1.Msg, s2.Msg}
+	ok := [2]bool{s1.OK, s2.OK}
+	if ok[0] && isDriveRoot(cfg.Disk1) {
+		msg[0], ok[0] = "wähl einen Unterordner (z. B. E:\\CoBiS_Audio), nicht das ganze Laufwerk", false
+	}
+	if ok[0] && ok[1] && sameDiskCheck(cfg.Disk1, cfg.Disk2) {
+		msg[1], ok[1] = "gleiche Festplatte wie Platte 1 – wähl eine andere", false
+	}
+	if ok[1] && isDriveRoot(cfg.Disk2) {
+		msg[1], ok[1] = "wähl einen Unterordner (z. B. F:\\CoBiS_Audio), nicht das ganze Laufwerk", false
+	}
+	r.mu.Lock()
+	r.disk = msg
+	r.mu.Unlock()
+
+	// Nur ein Rechner arbeitet (Sperre in der Cloud); weitere zeigen nur an. Ohne Internet
+	// (Sperre unklar) nur der Abgleich der Platten – der braucht die Cloud nicht.
+	// eligible: hier steckt eine eingerichtete Platte (laut Zuordnung der Cloud erkannt).
+	eligible := (ok[0] && metaFits(cfg.Disk1, cfg.Disk1ID, 1, reg)) || (ok[1] && metaFits(cfg.Disk2, cfg.Disk2ID, 2, reg))
+	active, lmsg, offline := r.checkLock(cfg, force, eligible)
+	if !active && !offline {
+		r.setInbox(lmsg)
+		r.mu.Lock()
+		r.synced = false
+		r.mu.Unlock()
+		return false
+	}
+	metas := r.prepareDisks(cfg, &ok, &msg, reg)
+	lines := r.buildLines(cfg, ok, metas)
+	r.showDisks(lines, msg)
+	r.noteAttached(lines)
+	if !active {
+		r.setInbox(lmsg)
+		r.loadInheritance(context.Background(), nil, reg, lines)
+		more = r.reconcile(lines, formers)
+		r.updateSingles(lines)
+		return more
+	}
+	r.noteOldCache(cfg)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Hour)
+	defer cancel()
+	r.mu.Lock()
+	taken := lockTaken.Swap(false)
+	needSync := !r.synced || taken
+	r.mu.Unlock()
+	if needSync { // gerade aktiv geworden: Stand des bisher aktiven Rechners übernehmen
+		ok := r.syncFromCloud(ctx, rm)
+		r.mu.Lock()
+		r.synced = ok
+		r.mu.Unlock()
+		if !ok {
+			// ohne den Stand des bisherigen Rechners nichts veröffentlichen (würde ihn überschreiben)
+			r.setInbox("Stand aus der Cloud nicht lesbar – wird beim nächsten Durchlauf erneut versucht")
+			r.loadInheritance(ctx, rm, reg, lines) // sonst hielte der Abgleich Geerbtes für fehlend
+			more = r.reconcile(lines, formers)
+			r.updateSingles(lines)
+			return more
+		}
+	}
+	reg = r.updateRegistry(ctx, rm, cfg, metas, lines, reg, regLive, regMissing && eligible)
+	r.loadLineMirrors(ctx, rm, reg, lines)
+	r.loadInheritance(ctx, rm, reg, lines)
+	r.showInheritance(reg, lines)
+	defer r.publishAll(cfg, lines)
+
+	sessions, err := r.fetchSessions(ctx, rm)
+	if err != nil {
+		r.setInbox("Fehler: " + err.Error())
+		more = r.reconcile(lines, formers)
+		r.updateSingles(lines)
+		return more
+	}
+	switch {
+	case !lines[0].ok && !lines[1].ok:
+		r.setInbox("verbunden – wartet auf eine Platte")
+	case !lines[0].usable() && !lines[1].usable():
+		r.setInbox("verbunden – alle angeschlossenen Platten sind voll")
+	default:
+		r.setInbox("ok")
+	}
+	r.beginConflicts()
+	defer r.endConflicts()
+	if lines[0].usable() || lines[1].usable() {
+		// je Runde höchstens ca. 8 GB, gerecht auf die Übertragungen verteilt (mind. 1 GB
+		// je Übertragung), damit eine große Station die anderen nicht lange warten lässt
+		budget := int64(8e9)
+		if len(sessions) > 0 {
+			budget /= int64(len(sessions))
+		}
+		if budget < 1e9 {
+			budget = 1e9
+		}
+		for _, cs := range sessions {
+			if r.downloadAudio(ctx, rm, cs, lines, budget) {
+				more = true
+			}
+		}
+	}
+	// Abgleich vor dem Zählen, damit die Anzeige gleich beide Kopien zeigt.
+	if r.reconcile(lines, formers) {
+		more = true
+	}
+	mine := lockStillMine(ctx, rm)
+	for _, cs := range sessions {
+		if _, err := os.Stat(filepath.Join(cs.local, "state.jsonl")); err == nil {
+			r.processSession(ctx, rm, cs, lines, mine)
+		}
+	}
+	r.cleanupCloud(ctx, rm, sessions, lines, scanStart)
+	r.updateSingles(lines)
+	r.persist()
+	return more
+}
+
+// updateRegistry: Platten-ID/Hauptordner der angeschlossenen Platten (und neu gelernte
+// Seriennummern) in platten.json eintragen – frisch gelesen, damit eine inzwischen
+// gespeicherte Neuzuordnung nicht überschrieben wird. migrate: platten.json fehlt (oder ist
+// unlesbar) und hier steckt eine eingerichtete Platte → aus dem letzten Stand anlegen.
+func (r *Receiver) updateRegistry(ctx context.Context, rm Remote, cfg RecvConfig, metas [2]*diskMeta, lines [2]*archLine, reg *registry, live, migrate bool) *registry {
+	if !live && !migrate {
+		return reg
+	}
+	recvCfgMu.Lock() // nicht gleichzeitig mit dem Speichern der Einstellungen
+	defer recvCfgMu.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, time.Minute) // Einstellungen nie lange blockieren
+	defer cancel()
+	if live {
+		fresh, err := fetchRegistry(ctx, rm)
+		if err != nil {
+			return reg
+		}
+		changed := fresh.noteMetas(cfg, metas)
+		for _, l := range lines {
+			if d := fresh.bySerial(l.serial); d != nil && l.ok && l.full && !d.GesehenVoll {
+				d.GesehenVoll, changed = true, true
+			}
+		}
+		if changed {
+			if err := putRegistry(ctx, rm, fresh); err != nil {
+				logf("Plattenzuordnung in die Cloud: %v", err)
+			}
+		}
+		return fresh
+	}
+	g := registryFromConfig(cfg, reg)
+	g.noteMetas(cfg, metas)
+	if err := putRegistry(ctx, rm, g); err != nil {
+		logf("Plattenzuordnung in die Cloud: %v", err)
+		return reg
+	}
+	r.event("info", "Plattenzuordnung in die Cloud übernommen (Rechner "+hostName()+")")
+	return g
+}
+
+// showDisks: Anzeige je Platte (Meldung der Plattenprüfung, ergänzt um „voll“).
+func (r *Receiver) showDisks(lines [2]*archLine, msg [2]string) {
+	for i, l := range lines {
+		if l.ok && l.full {
+			msg[i] = "voll – nur noch Quelle für den Abgleich. Bitte eine neue " + l.name() + " einrichten"
+		}
+	}
+	r.mu.Lock()
+	r.disk = msg
+	r.mu.Unlock()
+}
+
+// showInheritance: „übernimmt die Liste der vollen Vorgängerin …“ an die Anzeige hängen.
+func (r *Receiver) showInheritance(reg *registry, lines [2]*archLine) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.erbe = [2]string{}
+	for i, l := range lines {
+		if cur := reg.current(l.n); cur != nil && cur.Erbt && cur.Vorgaenger != "" {
+			r.disk[i] += " · übernimmt die Liste der vollen Platte " + cur.Vorgaenger
+			r.erbe[i] = cur.Vorgaenger
+		}
+	}
+}
+
+// noteAttached: beim (erneuten) Anschließen einer Platte eine Stichprobe prüfen.
+func (r *Receiver) noteAttached(lines [2]*archLine) {
+	for i, l := range lines {
+		id := ""
+		if l.ok && l.meta != nil {
+			id = l.meta.PlattenID
+		}
+		r.mu.Lock()
+		fresh := id != "" && r.attached[i] != id
+		r.attached[i] = id
+		r.mu.Unlock()
+		if fresh {
+			if dueDiskCheck(l) {
+				r.checkDisk(l) // ganze Liste gegen die Platte: höchstens alle 20 h
+			}
+			r.sampleCheck(l, 5) // Stichprobe bei jedem Anschließen
+		}
+	}
+}
+
+// noteOldCache: Zwischenspeicher bis 0.9.8 wird nicht mehr gebraucht – einmal melden.
+func (r *Receiver) noteOldCache(cfg RecvConfig) {
+	p := oldCacheRoot(cfg)
+	if p == "" {
+		return
+	}
+	if fi, err := os.Stat(p); err == nil && fi.IsDir() {
+		if _, dup := warned.LoadOrStore("altcache|"+p, true); !dup {
+			r.event("info", "Der alte Zwischenspeicher "+p+" wird nicht mehr gebraucht (Dateien kommen jetzt direkt auf die Platte) und kann gelöscht werden.")
+		}
+	}
+}
+
+// loadLineMirrors: Spiegel der gerade nicht angeschlossenen Platten aus der Cloud (Anzeige).
+func (r *Receiver) loadLineMirrors(ctx context.Context, rm Remote, reg *registry, lines [2]*archLine) {
+	for _, l := range lines {
+		if l.ok {
+			continue
+		}
+		cur := reg.current(l.n)
+		if cur == nil {
+			continue // Linie nicht eingerichtet → Stand unbekannt
+		}
+		if cur.PlattenID == "" {
+			continue // seit dem Update noch nie angeschlossen → Stand unbekannt (nicht „leer“)
+		}
+		if m, err := loadMirrors(ctx, rm, cur.PlattenID); err == nil {
+			l.mirror = m
+		}
+	}
+}
+
+func (r *Receiver) updateSingles(lines [2]*archLine) {
+	st := computeSingles(lines)
+	r.mu.Lock()
+	r.singles = st
+	r.mu.Unlock()
+}
+
+// publishAll: Cloud-Übersicht, Stand, Verlauf und Zustand in die Cloud – nur der aktive Rechner.
+func (r *Receiver) publishAll(cfg RecvConfig, lines [2]*archLine) {
+	if !lockActive() {
+		return
+	}
+	r.surveyCloud(cfg, false)
+	r.publish(cfg)
+	rm, err := openRemote(cfg.Cloud)
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	// Spiegel nur von Platten, die am Ende des Durchlaufs noch dieselben sind
+	var metas [2]*diskMeta
+	var paths [2]string
+	for i, l := range lines {
+		if l.still() {
+			metas[i], paths[i] = l.meta, l.path
+		}
+	}
+	publishState(ctx, rm, metas, paths)
 }
 
 func readStatus(dir string) statusFile {
@@ -301,7 +569,10 @@ func ledgerPath(key string) string {
 	return filepath.Join(appDir, "gesichert", safeName(key)+".jsonl")
 }
 
-type ledgerEntry struct{ sha, rel string }
+type ledgerEntry struct {
+	sha, rel, zeit string
+	discard        bool // nur beim Übernehmen alter Ledger: bewusst verworfen
+}
 
 // loadLedgers: Platte 1 (<key>.jsonl: datei\tsha\trel) und Platte 2 (<key>.p2.jsonl: datei\tsha).
 // Alte Einträge ohne rel stammen aus Versionen, die nur bei beiden Platten gesichert haben.
@@ -336,6 +607,13 @@ func (r *Receiver) loadLedgerSessions() {
 		var list []*RecvSession
 		if json.Unmarshal(b, &list) == nil {
 			for _, s := range list {
+				if s.Format < 2 {
+					// gespeichert bis 0.9.7: „gesichert“ hieß „auf Platte 1“
+					s.Secured1, s.Both = s.Secured, min(s.Secured, s.Secured2)
+					s.Notified = s.Notified || s.Complete
+					s.BadCopies = 0 // früher je Versuch gezählt; jetzt: Dateien, die wiederholt scheitern
+					s.Format = 2
+				}
 				r.sessions[s.Key] = s
 			}
 		}
@@ -347,17 +625,19 @@ func (r *Receiver) persist() {
 	var list []*RecvSession
 	for _, s := range r.sessions {
 		c := *s
+		c.Format = 2
 		list = append(list, &c)
 	}
 	r.mu.Unlock()
 	writeJSON(filepath.Join(appDir, "sitzungen.json"), list)
 }
 
-func (r *Receiver) processSession(dir string, cfg RecvConfig, ok1, ok2 bool) {
-	key := filepath.Base(dir)
+// processSession: Logs, Berichte und defekte Originale auf die angeschlossenen Platten,
+// Stand der Übertragung zählen, Quittung an den Helfer, Ereignisse.
+func (r *Receiver) processSession(ctx context.Context, rm Remote, cs *cloudSession, lines [2]*archLine, mine bool) {
+	key, dir := cs.key, cs.local
 	st := readStatus(dir)
-	state := loadState(filepath.Join(dir, "state.jsonl"))
-	led1, led2 := loadLedgers(key)
+	state := loadStateCached(filepath.Join(dir, "state.jsonl"))
 
 	r.mu.Lock()
 	s, known := r.sessions[key]
@@ -378,59 +658,30 @@ func (r *Receiver) processSession(dir string, cfg RecvConfig, ok1, ok2 bool) {
 		name := strings.TrimSpace(s.Station + " " + s.StationName)
 		r.sevent("neu", s, "Neue Übertragung", "Neue Daten eingetroffen: "+name+" ("+key+")")
 	}
+	si := readSessionInfo(dir, key)
 
-	short := stationShort(s.Station)
-	var lastRec time.Time
-	if t, err := time.Parse("02.01.2006 15:04", s.LastFile); err == nil {
-		lastRec = t
-	}
-	// Zielpfad einer Audiodatei: JJJJ/JJJJ_KÜR/Quartal/Name (Datum aus dem Dateinamen)
-	audioDest := func(main, flacRel string) string {
-		name := filepath.Base(filepath.FromSlash(flacRel))
-		t, _, ok := fileTime(name)
-		if !ok {
-			t = lastRec
+	for _, l := range lines {
+		if l.ok {
+			r.placeExtras(cs, si, l)
 		}
-		if t.IsZero() {
-			t = time.Now()
-		}
-		return filepath.Join(main, stationYearDir(t.Year(), short), quarterDir(t.Month()), name)
 	}
 
-	keys := make([]string, 0, len(state))
-	for k := range state {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	arrived, secured, secured2, unusable, repaired, pending := 0, 0, 0, 0, 0, 0
+	// Stand einer Platte unbekannt (nicht angeschlossen und kein Spiegel, oder mitten im
+	// Durchlauf abgezogen): ihre Zahlen bleiben, wie sie waren – kein Kippen, keine Meldungen.
+	k1 := lines[0].known() && !lines[0].inheritUnknown
+	k2 := lines[1].known() && !lines[1].inheritUnknown
+	arrived, secured, sec1, sec2, both, unusable, repaired, uploaded := 0, 0, 0, 0, 0, 0, 0, 0
 	var flacBytes int64
-	note := ""
-	switch {
-	case !ok1:
-		note = "Platte 1 fehlt – noch wird nichts gesichert. Wähl sie unter „Einstellungen“."
-	case !ok2:
-		note = "Platte 2 fehlt – Backup wird nachgeholt"
-	}
-	// Alte Konflikte dieser Sitzung zurücksetzen; sie werden beim Durchlauf neu erkannt.
-	r.mu.Lock()
-	for id, c := range r.conflicts {
-		if c.Session == key {
-			delete(r.conflicts, id)
-		}
-	}
-	r.mu.Unlock()
-	stName := strings.TrimSpace(s.Station + " " + s.StationName)
-
-	cloudWait := false
-files:
-	for _, k := range keys {
-		e := state[k]
+	for _, e := range state {
 		switch e.Status {
 		case "unbrauchbar":
 			unusable++
 			arrived++
 			secured++
-			secured2++
+			sec1++
+			sec2++
+			both++
+			uploaded++
 			continue
 		case "fehler":
 			continue
@@ -438,206 +689,169 @@ files:
 		if e.Status == "repariert" {
 			repaired++
 		}
-		src := filepath.Join(dir, "audio", filepath.FromSlash(e.Flac))
-		inInbox := false
-		if fi, err := os.Stat(src); err == nil && fi.Size() == e.Bytes {
-			inInbox = true
+		if e.Flac == "" {
+			continue
 		}
-		l1, done1 := led1[e.Flac]
-		done1 = done1 && l1.sha == e.SHA256
-		if !inInbox && !done1 {
+		sz, inCloud := cs.remote[e.Flac]
+		inCloud = inCloud && sz == e.Bytes
+		on1 := k1 && lines[0].has(key, e.Flac, e.SHA256)
+		on2 := k2 && lines[1].has(key, e.Flac, e.SHA256)
+		if !inCloud && !on1 && !on2 {
 			continue // noch nicht (vollständig) angekommen
 		}
 		arrived++
-		c := Conflict{ID: key + "|" + e.Flac, Station: stName, Session: key, File: filepath.Base(e.Flac)}
+		uploaded++
+		if on1 {
+			sec1++
+		}
+		if on2 {
+			sec2++
+		}
+		if on1 || on2 {
+			secured++
+			flacBytes += e.Bytes
+		}
+		if on1 && on2 {
+			both++
+		}
+	}
+	pending := r.pendingFor(key)
 
-		// 1) Platte 1
-		if !done1 && ok1 && !stillDisk(cfg.Disk1, cfg.Disk1ID) {
-			r.event("fehler", "Platte 1 wurde während des Sicherns abgezogen oder getauscht – Durchlauf abgebrochen, nichts weiter gesichert")
-			ok1, ok2 = false, false
-			break files
-		}
-		if !done1 && ok1 {
-			r.mu.Lock()
-			r.busy = "Sichere " + filepath.Base(e.Flac)
-			r.mu.Unlock()
-			res, final, err := r.place(src, audioDest(cfg.Disk1, e.Flac), e.SHA256, c)
-			switch res {
-			case placedConflict:
-				pending++
-			case placedError:
-				if isCloudErr(err) {
-					cloudWait = true
-					break files
-				}
-				r.mu.Lock()
-				s.BadCopies++
-				r.mu.Unlock()
-				r.sevent("fehler", s, "Fehler bei "+filepath.Base(e.Flac)+": "+err.Error(), key+": "+filepath.Base(e.Flac)+" – "+err.Error())
-			case placedOK:
-				rel := ""
-				if final != "" {
-					rel, _ = filepath.Rel(cfg.Disk1, final)
-				}
-				appendLedger(key, e.Flac, e.SHA256, rel)
-				l1, done1 = ledgerEntry{sha: e.SHA256, rel: rel}, true
-			}
-		}
-		if !done1 {
-			continue
-		}
-		secured++
-		flacBytes += e.Bytes
-
-		// 2) Platte 2 spiegelt Platte 1 (auch nachträglich, Quelle notfalls Platte 1)
-		done2 := led2[e.Flac] == e.SHA256
-		if !done2 && ok2 {
-			if l1.rel == "" && led1[e.Flac].rel == "" && getDecision(c.ID) == "discard" {
-				done2 = true
-			} else {
-				if l1.rel == "" { // alter Eintrag ohne Pfad
-					rel, _ := filepath.Rel(cfg.Disk1, audioDest(cfg.Disk1, e.Flac))
-					l1.rel = rel
-				}
-				from := src
-				if !inInbox && ok1 {
-					from = filepath.Join(cfg.Disk1, l1.rel)
-				}
-				dst2 := filepath.Join(cfg.Disk2, l1.rel)
-				if !stillDisk(cfg.Disk2, cfg.Disk2ID) {
-					r.event("fehler", "Platte 2 wurde während des Sicherns abgezogen oder getauscht – Backup wird später nachgeholt")
-					ok2 = false
-					continue
-				}
-				c2 := c
-				c2.ID += "|platte2"
-				res, _, err := r.place(from, dst2, e.SHA256, c2)
-				switch res {
-				case placedConflict:
-					pending++
-				case placedError:
-					r.sevent("fehler", s, "Backup-Fehler bei "+filepath.Base(e.Flac)+": "+err.Error(), key+": Backup "+filepath.Base(e.Flac)+" – "+err.Error())
-				case placedOK:
-					appendLedger(key+".p2", e.Flac, e.SHA256)
-					done2 = true
-				}
-			}
-		}
-		if done2 {
-			secured2++
-		}
-	}
-
-	// Logs: JJJJ/JJJJ_KÜR/JJJJMMTT_<Name>, Datum = letzter Eintrag (Platte 1 führt, Platte 2 spiegelt)
-	if ok1 && stillDisk(cfg.Disk1, cfg.Disk1ID) {
-		filepath.WalkDir(filepath.Join(dir, "logs"), func(p string, d os.DirEntry, err error) error {
-			if err != nil || d.IsDir() {
-				return nil
-			}
-			t := logDate(p)
-			name := d.Name()
-			if prefix := t.Format("20060102"); !strings.HasPrefix(name, prefix) {
-				name = prefix + "_" + name
-			}
-			_, sum, err := hashFile(p)
-			if err != nil {
-				return nil
-			}
-			c := Conflict{ID: key + "|log|" + d.Name(), Station: strings.TrimSpace(s.Station + " " + s.StationName), Session: key, File: d.Name()}
-			dst1 := filepath.Join(cfg.Disk1, stationYearDir(t.Year(), short), name)
-			main2 := ""
-			if ok2 && stillDisk(cfg.Disk2, cfg.Disk2ID) {
-				main2 = cfg.Disk2
-			}
-			if res, _ := r.placeBoth(p, dst1, cfg.Disk1, main2, sum, c); res == placedConflict {
-				pending++
-			}
-			return nil
-		})
-	}
-	// Bericht und defekte Originale: auf jede angeschlossene Platte
-	var mains []string
-	if ok1 {
-		mains = append(mains, cfg.Disk1)
-	}
-	if ok2 {
-		mains = append(mains, cfg.Disk2)
-	}
-	{
-		for _, main := range mains {
-			berichte, defekt := archiveSiblings(main)
-			// Bericht
-			if _, err := os.Stat(filepath.Join(dir, "Bericht.txt")); err == nil && !lastRec.IsZero() {
-				d := filepath.Join(berichte, stationYearDir(lastRec.Year(), short))
-				os.MkdirAll(d, 0o755)
-				copyFile(filepath.Join(dir, "Bericht.txt"), filepath.Join(d, lastRec.Format("20060102")+"_"+safeName(s.Station)+"_Bericht.txt"))
-			}
-			// defekte Originale: gleiche Struktur unter „defekte Files“
-			filepath.WalkDir(filepath.Join(dir, "defekt"), func(p string, d os.DirEntry, err error) error {
-				if err != nil || d.IsDir() {
-					return nil
-				}
-				dst := audioDest(defekt, d.Name())
-				if _, err := os.Stat(dst); err != nil {
-					os.MkdirAll(filepath.Dir(dst), 0o755)
-					copyFile(p, dst)
-				}
-				return nil
-			})
-		}
-	}
-	if !lastRec.IsZero() && cfg.Disk1 != "" {
-		r.mu.Lock()
-		s.Folder = filepath.Join(cfg.Disk1, stationYearDir(lastRec.Year(), short))
-		r.mu.Unlock()
+	note := ""
+	switch {
+	case !lines[0].ok && !lines[1].ok:
+		note = "Keine Platte angeschlossen – es wird nichts gesichert."
+	case !lines[0].usable() && !lines[1].usable():
+		note = "Angeschlossene Platte ist voll – bitte eine neue Platte einrichten."
 	}
 	if pending > 0 {
 		note = fmt.Sprintf("Entscheidung nötig: %d gleich benannte Datei(en) mit anderem Inhalt", pending)
 	}
-
-	if cloudWait {
-		note = "Die Dateien sind im Eingang noch nicht heruntergeladen (nur online in der Cloud). Im Explorer Rechtsklick auf den Eingangsordner → „Immer auf diesem Gerät beibehalten“ und warten, bis OneDrive fertig ist. Danach geht es automatisch weiter."
+	folder := ""
+	for _, l := range lines {
+		if l.ok && !si.lastRec.IsZero() {
+			folder = filepath.Join(l.path, stationYearDir(si.lastRec.Year(), si.short))
+			break
+		}
 	}
+
 	r.mu.Lock()
-	wasBackupGap := s.Secured2 < s.Secured
-	s.Arrived, s.Secured, s.Secured2, s.Unusable, s.Repaired, s.FlacBytes, s.Note = arrived, secured, secured2, unusable, repaired, flacBytes, note
-	s.NoDisk1 = !ok1
-	firstCloud := cloudWait && !s.CloudWait
-	s.CloudWait = cloudWait
-	onlyDisk1 := s.HelperPhase == "done" && s.TotalFiles > 0 && secured >= s.TotalFiles && secured2 < s.TotalFiles && pending == 0
-	announceGap := onlyDisk1 && !wasBackupGap
-	// Quittung für den Helfer: alles vollständig auf Platte 1 heruntergeladen (Backup ist Ralphs Sache)
-	needReceipt := s.HelperPhase == "done" && s.TotalFiles > 0 && secured >= s.TotalFiles && pending == 0
+	wasGap := s.Both < s.Secured
+	partial := !k1 || !k2
+	if partial {
+		if !k1 {
+			sec1 = s.Secured1
+		}
+		if !k2 {
+			sec2 = s.Secured2
+		}
+		both = s.Both
+		secured = max(secured, min(s.Secured, s.TotalFiles))
+	}
+	s.Arrived, s.Secured, s.Secured1, s.Secured2, s.Both = arrived, secured, sec1, sec2, both
+	s.Unusable, s.Repaired, s.FlacBytes, s.Note, s.Uploaded = unusable, repaired, flacBytes, note, uploaded
+	s.BadCopies = badCountFor(key)
+	s.NoDisk = !lines[0].ok && !lines[1].ok
+	if folder != "" {
+		s.Folder = folder
+	}
 	if s.TotalFiles == 0 {
 		s.TotalFiles = len(state)
 	}
-	s.Complete = s.HelperPhase == "done" && s.TotalFiles > 0 && secured >= s.TotalFiles && secured2 >= s.TotalFiles && pending == 0
-	nowComplete := s.Complete && !wasComplete
-	r.busy = ""
-	name := strings.TrimSpace(s.Station + " " + s.StationName)
-	r.mu.Unlock()
-	if firstCloud {
-		r.sevent("fehler", s, "Dateien liegen nur online (OneDrive)", name+": Dateien liegen im Eingang nur online (OneDrive). Rechtsklick auf den Eingangsordner → „Immer auf diesem Gerät beibehalten“.")
+	done := s.HelperPhase == "done" && s.TotalFiles > 0 && pending == 0
+	// Quittung für den Helfer, sobald alles auf mindestens einer Platte liegt.
+	needReceipt := done && secured >= s.TotalFiles && !cs.hasReceipt
+	gap := done && secured >= s.TotalFiles && both < s.TotalFiles
+	// „1 Kopie“ nur melden, solange die Übertragung noch nie komplett war (nach einem
+	// Plattenwechsel füllt der Abgleich still nach)
+	announceGap := gap && !wasGap && !partial && !s.Notified
+	if !partial {
+		s.Complete = done && both >= s.TotalFiles
 	}
-	if needReceipt {
-		qp := filepath.Join(dir, "quittung.json")
-		if _, err := os.Stat(qp); err != nil {
-			zr := ""
-			if s.FirstFile != "" {
-				zr = s.FirstFile + " – " + s.LastFile
-			}
-			if writeJSON(qp, Receipt{Empfangen: time.Now().Format("02.01.2006 15:04"), Dateien: s.TotalFiles, Station: name, Zeitraum: zr}) == nil {
-				r.sevent("info", s, "Alles auf Platte 1 – Quittung an den Helfer", "Quittung an den Helfer gesendet: "+name+" ("+key+")")
-			}
+	nowComplete := s.Complete && !wasComplete && !s.Notified
+	if s.Complete {
+		s.Notified = true
+	}
+	name := strings.TrimSpace(s.Station + " " + s.StationName)
+	zr := ""
+	if s.FirstFile != "" {
+		zr = s.FirstFile + " – " + s.LastFile
+	}
+	total := s.TotalFiles
+	r.mu.Unlock()
+
+	if needReceipt && mine {
+		q := Receipt{Empfangen: time.Now().Format("02.01.2006 15:04"), Dateien: total, Station: name, Zeitraum: zr}
+		if err := sendReceipt(ctx, rm, cs, q); err != nil {
+			logf("Quittung %s: %v", key, err)
+		} else {
+			r.sevent("info", s, "Alles gesichert – Quittung an den Helfer", "Quittung an den Helfer gesendet: "+name+" ("+key+")")
 		}
 	}
 	if announceGap {
-		r.sevent("backup", s, "Platte 2 fehlt – Backup wird nachgeholt", "Auf Platte 1 gesichert – Backup auf Platte 2 fehlt noch: "+name+" (Platte 2 anschließen)")
+		r.sevent("backup", s, "Gesichert (1 Kopie) – zweite Platte folgt", "Auf einer Platte gesichert – die zweite Kopie folgt beim Abgleich, sobald beide Platten stecken: "+name)
 	}
 	if nowComplete {
 		r.sevent("komplett", s, "Komplett auf beiden Platten", "Vollständig auf beiden Platten gesichert: "+name+" ("+key+")")
 	}
-	r.persist()
+}
+
+// placeExtras: Logs (JJJJ/JJJJ_KÜR/JJJJMMTT_<Name>), Bericht und defekte Originale einer
+// Übertragung auf eine angeschlossene Platte.
+func (r *Receiver) placeExtras(cs *cloudSession, si sessionInfo, l *archLine) {
+	key := cs.key
+	filepath.WalkDir(filepath.Join(cs.local, "logs"), func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || strings.HasSuffix(p, ".laden") || !l.ok {
+			return nil
+		}
+		t := logDate(p)
+		name := d.Name()
+		if prefix := t.Format("20060102"); !strings.HasPrefix(name, prefix) {
+			name = prefix + "_" + name
+		}
+		dst := filepath.Join(l.path, stationYearDir(t.Year(), si.short), name)
+		if fi, err := d.Info(); err == nil && existsSize(dst, fi.Size()) {
+			return nil // schon da (Logs ändern sich nur durch Anhängen)
+		}
+		_, sum, err := hashFile(p)
+		if err != nil {
+			return nil
+		}
+		c := Conflict{ID: conflictID(key+"|log|"+d.Name(), l.n), Station: si.station, Session: key, File: d.Name()}
+		r.placeSmall(l, p, dst, sum, c)
+		return nil
+	})
+	berichte, defekt := archiveSiblings(l.path)
+	if b, err := os.ReadFile(filepath.Join(cs.local, "Bericht.txt")); err == nil && !si.lastRec.IsZero() {
+		d := filepath.Join(berichte, stationYearDir(si.lastRec.Year(), si.short))
+		dst := filepath.Join(d, si.lastRec.Format("20060102")+"_"+safeName(si.station)+"_Bericht.txt")
+		if old, err := os.ReadFile(dst); err != nil || !bytes.Equal(old, b) {
+			if l.still() {
+				os.MkdirAll(d, 0o755)
+				os.WriteFile(dst, b, 0o644)
+			}
+		}
+	}
+	filepath.WalkDir(filepath.Join(cs.local, "defekt"), func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || strings.HasSuffix(p, ".laden") || !l.ok {
+			return nil
+		}
+		rel, _ := filepath.Rel(filepath.Join(cs.local, "defekt"), p)
+		lk := defektKey(filepath.ToSlash(rel))
+		if _, ok := l.entry(key, lk); ok {
+			return nil
+		}
+		_, sum, err := hashFile(p)
+		if err != nil {
+			return nil
+		}
+		dst := si.audioDest(defekt, d.Name())
+		c := Conflict{ID: conflictID(key+"|defekt|"+d.Name(), l.n), Station: si.station, Session: key, File: d.Name()}
+		if arel, ok := r.placeSmall(l, p, dst, sum, c); ok {
+			l.record(key, lk, sum, arel)
+		}
+		return nil
+	})
 }
 
 func appendLedger(key string, fields ...string) {
@@ -651,22 +865,21 @@ func appendLedger(key string, fields ...string) {
 	f.Close()
 }
 
-// copyVerified kopiert und prüft die Kopie auf der Platte gegen die erwartete Prüfsumme.
+// errSourceBad: Quelle passt nicht zur erwarteten Prüfsumme.
+var errSourceBad = errors.New("Quelle passt nicht zur Prüfsumme")
+
+// copyVerified kopiert src nach dst (über .part), prüft dabei die Quelle gegen die erwartete
+// Prüfsumme und setzt die Kopie erst nach dem Gegenlesen endgültig ein.
 func copyVerified(src, dst, want string) error {
-	if _, sum, err := hashFile(dst); err == nil && sum == want {
+	if sumMatches(dst, want) {
 		return nil // liegt schon korrekt dort
-	}
-	if _, sum, err := hashFile(src); err != nil {
-		return fmt.Errorf("Eingang nicht lesbar: %v", err)
-	} else if sum != want {
-		return fmt.Errorf("Prüfsumme im Eingang falsch (Übertragungsfehler) – wird erneut versucht")
 	}
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return err
 	}
 	in, err := os.Open(src)
 	if err != nil {
-		return err
+		return fmt.Errorf("Quelle nicht lesbar: %v", err)
 	}
 	defer in.Close()
 	tmp := dst + ".part"
@@ -680,46 +893,51 @@ func copyVerified(src, dst, want string) error {
 		os.Remove(tmp)
 		return err
 	}
+	if hex.EncodeToString(h.Sum(nil)) != want && !flacBlockFixMatches(src, want) {
+		out.Close()
+		os.Remove(tmp)
+		return errSourceBad
+	}
 	if err := out.Sync(); err != nil {
 		out.Close()
+		os.Remove(tmp)
 		return err
 	}
 	out.Close()
+	return installVerified(tmp, dst, want)
+}
+
+// installVerified setzt die fertige Datei tmp an die Stelle von dst und liest sie gegen.
+// Eine vorhandene dst (nur bei „überschreiben“) wird erst nach erfolgreichem Gegenlesen
+// entfernt; schlägt das Gegenlesen fehl, kommt sie zurück und die fehlerhafte Kopie geht weg.
+func installVerified(tmp, dst, sha string) error {
+	bak := ""
+	if _, err := os.Stat(dst); err == nil {
+		bak = dst + ".alt"
+		os.Remove(bak)
+		if err := os.Rename(dst, bak); err != nil {
+			os.Remove(tmp)
+			return err
+		}
+	}
 	if err := os.Rename(tmp, dst); err != nil {
+		os.Remove(tmp)
+		if bak != "" {
+			os.Rename(bak, dst)
+		}
 		return err
 	}
-	if _, sum, err := hashFile(dst); err != nil || sum != want {
-		return fmt.Errorf("Kopie auf der Platte fehlerhaft")
+	if !sumMatches(dst, sha) {
+		os.Remove(dst)
+		if bak != "" {
+			os.Rename(bak, dst)
+		}
+		return fmt.Errorf("Kopie auf der Platte fehlerhaft (gegengelesen)")
+	}
+	if bak != "" {
+		os.Remove(bak)
 	}
 	return nil
-}
-
-func copyTree(src, dst string) {
-	filepath.WalkDir(src, func(p string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return nil
-		}
-		rel, _ := filepath.Rel(src, p)
-		t := filepath.Join(dst, rel)
-		if a, e1 := os.Stat(p); e1 == nil {
-			if b, e2 := os.Stat(t); e2 == nil && b.Size() == a.Size() {
-				return nil
-			}
-		}
-		os.MkdirAll(filepath.Dir(t), 0o755)
-		copyFile(p, t)
-		return nil
-	})
-}
-
-// isCloudErr erkennt Lesefehler, weil eine Datei nur als Platzhalter in der Cloud liegt
-// (OneDrive „Dateien bei Bedarf“: Download beim Lesen zu langsam / abgebrochen).
-func isCloudErr(err error) bool {
-	if err == nil {
-		return false
-	}
-	m := strings.ToLower(err.Error())
-	return strings.Contains(m, "cloud")
 }
 
 func (r *Receiver) setInbox(s string) {

@@ -59,7 +59,7 @@ Speicher: WebDAV (geplant Hetzner Storage Box; jeder WebDAV-Speicher geht). Code
 - **Zugangscode** `COBIS-…` = base64url(JSON {u: Adresse, n: Benutzer, p: Passwort, o: Unterordner, s: Bezeichnung}). Erzeugen im Empfänger unter Einstellungen → „Zugangscode erstellen“ (nur im Browser, nichts gespeichert). Helfer fügen ihn einmal in der Einrichtung ein, „Verbindung prüfen“ testet Schreiben/Lesen/Löschen.
 - **Hetzner:** je Station ein Unterkonto (eigenes Verzeichnis, z. B. `S10`, WebDAV aktivieren) → Code für die Station; Ralph bekommt einen Code mit dem Hauptkonto (sieht alle Stationsordner). Max. 10 gleichzeitige Verbindungen je Box → Sender 2, Empfänger 2 parallele Übertragungen.
 - **Sender:** lädt schon während der Umwandlung alle 30 s fertige FLACs hoch, nach der Umwandlung den Rest (bei Netzfehlern automatisch erneut, Pause wächst bis 10 min). Jede Datei als `.part`, danach umbenannt. Fortschritt echt in Bytes. Erledigt: `hochgeladen.txt` im Sitzungsordner. `status.json` alle 30 s als Lebenszeichen. Quittung: `quittung.json` in der Cloud (alle 3 min geprüft).
-- **Empfänger:** alle 2 min Sitzungen suchen (Ordner mit `state.jsonl`, Ebene 1 oder 2), Protokolle + Logs + je Runde bis ca. 8 GB Audio in den Zwischenspeicher `<Ordner über Platte 1>\_CoBiS_Zwischenspeicher` laden (SHA-256 geprüft), wie bisher sichern, dann jede auf Platte 1 gesicherte Datei **in der Cloud und im Zwischenspeicher löschen**. Platte 2 wird aus Platte 1 nachgezogen. Protokolle/Logs/Quittung (wenige KB) bleiben in der Cloud.
+- **Empfänger:** alle 2 min Sitzungen suchen (Ordner mit `state.jsonl`, Ebene 1 oder 2), Protokolle + Logs in einen Arbeitsordner im Temp, je Runde bis ca. 8 GB Audio **direkt auf eine Platte** laden (ab 0.9.8, siehe „Gleichwertige Platten“), dann jede auf einer angeschlossenen Platte gesicherte Datei **in der Cloud löschen**. Protokolle/Logs/Quittung (wenige KB) bleiben in der Cloud.
 - Tests: `go test -run 'TestCloud|TestDav' .` (lokaler Ordner und echter WebDAV-Server im Test).
 
 ## Windows-Paket als ZIP + Code-Signatur (ab v0.9.2, 02.12.2026)
@@ -142,7 +142,7 @@ Helfer und Ralph sollen nichts einrichten müssen. Erzeugt werden die Dateien au
 <Laufwerk>\Berichte\JJJJ\JJJJ_KÜR\JJJJMMTT_Sxx_Bericht.txt
 <Laufwerk>\defekte Files\JJJJ\JJJJ_KÜR\MM-MM\<Original>
 ```
-Kürzel aus Tabelle „aktive_Standorte_Details“ (archive.go). Platte 2 spiegelt Platte 1 exakt. Gleich benannte Datei mit anderem Inhalt → Dialog im Empfänger (beide behalten mit _2 / überschreiben / neue verwerfen), Entscheidungen in entscheidungen.json. Hauptordner darf kein Laufwerks-Stamm sein.
+Kürzel aus Tabelle „aktive_Standorte_Details“ (archive.go). Platte 1 und 2 sind gleichwertig; der Abgleich legt jede Datei unter demselben Pfad ab wie auf der Quelle (auch _2-Namen). Gleich benannte Datei mit anderem Inhalt → Dialog im Empfänger (beide behalten mit _2 / überschreiben / neue verwerfen), Entscheidungen in entscheidungen.json. Hauptordner darf kein Laufwerks-Stamm sein.
 
 ## Auto-Update (ab v0.7.0)
 Sender und Empfänger prüfen beim Start und alle 6 h `github.com/mejns/cobis-updates` (neuestes Release). Nur mit dem privaten Schlüssel signierte Versionen werden installiert (Ed25519, öffentlicher Schlüssel in update.go). Nie während einer Umwandlung/Übertragung. Die laufende Datei wird ersetzt (Name bleibt → Sender bleibt Sender, Empfänger bleibt Empfänger) und das Programm startet neu.
@@ -172,3 +172,15 @@ Test mit eigenen Daten: `CT_SRC=<Kartenordner> CT_OUT=<Ziel> go test -count=1 -r
 4. Wartungserinnerung per Google-Apps-Script in der Standorttabelle.
 5. ✓ Stationsliste nach Tabelle (30.11.2026): Alfsee = S32 (ALF), Usedom = S22 (USD). Fehmarn ohne Koordinaten.
 6. Windows-Signatur: SignPath-Antrag abgelehnt (03.12.2026), muss kostenlos bleiben → derzeit unsigniert. Option: Microsoft Store (MSIX, kostenlos signiert) – großer Umbau.
+
+
+## Gleichwertige Platten, mehrere Rechner (ab 0.9.8)
+Plan: Projekt-Doc `CoBiS_Transfer_Gleichwertige_Platten_Plan.md`. Dateien: `platte.go`, `linie.go`, `abgleich.go`, `zustand.go`, `sperre.go`, `entdecken.go`, `cloudsync.go`.
+- **Jede Platte beschreibt sich selbst:** `<Laufwerk>:\_CoBiS\platte.json` (Linie, Platten-ID, Seriennummer, Hauptordner, Vorgängerin) und `\_CoBiS\ledger\<Übertragung>.tsv` (datei, sha, rel mit „/“, zeit; rel leer = verworfen). Das Platten-Ledger ist maßgeblich („was liegt auf mir“), die Datei selbst schlägt das Ledger. Das alte lokale Ledger (`%AppData%\CoBiS-Transfer\gesichert`) wird nur noch einmal je Rechner und Platte übernommen, nicht mehr geschrieben.
+- **Zustand in der Cloud** `.cobis/empfaenger/`: `platten.json` (Zuordnung der Platten – gilt vor der lokalen Einstellung; Format + Mindestversion), `entscheidungen.json`, `ledger/<Platten-ID>/` (Spiegel, nur Anzeige), `lokal/<Rechner>/` (altes Ledger), `sperre.json`.
+- **Sperre:** nur ein Rechner arbeitet; Lebenszeichen jede Minute, Übernahme nach 10 min laut Serverzeit oder per Knopf „Hier übernehmen“; Rechner ohne eingerichtete Platte nimmt nie automatisch; beim Schließen des Fensters freigegeben. Ohne Internet: nur Abgleich der Platten.
+- **Laden:** direkt nach `<Ziel>.laden` auf Platte 1 (sonst Platte 2), SHA beim Laden, umbenennen, gegenlesen, Ledger, dann Cloud löschen. Löschen nur aufgrund einer angeschlossenen Platte (Ledger + Größe, Seriennummer + Kennung unmittelbar davor geprüft), nie aufgrund eines Spiegels. Quittung, sobald alles auf mindestens einer Platte liegt.
+- **Abgleich:** stecken beide, bekommt jede, was der anderen fehlt (gleicher Pfad, Quelle gegen SHA geprüft); frühere Platten, die stecken, sind nur Quelle. Anzeige „N Dateien nur auf Platte X, älteste seit N Tagen“ (gelb ab 14, rot ab 30 Tagen).
+- **Neuer Rechner:** nur Cloud-Zugang nötig; Platten werden über `platte.json` + Seriennummer gefunden, Stand und Verlauf beim Aktivwerden aus der Cloud übernommen.
+- **Plattenwechsel:** neue Platte einer Linie → Rückfrage „bisherige voll“ (neue erbt deren Liste, nichts wird kopiert) oder „ersetzt“ (Abgleich befüllt sie). Volle Platte (unter 20 GB frei) = nur noch Quelle.
+- **Testen:** `go test ./...` (fakeDrives simuliert Laufwerke + Seriennummern; Cloud als Ordner und als WebDAV).

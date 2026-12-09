@@ -99,8 +99,41 @@ func openRemote(a Access) (Remote, error) {
 		p += "/" + b
 	}
 	pu.Path = p
-	return &davRemote{base: pu, user: a.User, pass: a.Pass, made: map[string]bool{},
-		hc: &http.Client{Timeout: 0, Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, ResponseHeaderTimeout: 2 * time.Minute, IdleConnTimeout: 90 * time.Second, MaxIdleConnsPerHost: 3, MaxConnsPerHost: 3}}}, nil
+	// Je Zugang eine gemeinsame Verbindung (Hetzner: max. 10 Verbindungen je Box) – sonst
+	// öffnen Durchlauf, Sperre, Lebenszeichen und Veröffentlichen je eigene Verbindungen.
+	key := pu.String() + "\x00" + a.User + "\x00" + a.Pass
+	remotesMu.Lock()
+	defer remotesMu.Unlock()
+	if d, ok := remotes[key]; ok {
+		return d, nil
+	}
+	d := &davRemote{base: pu, user: a.User, pass: a.Pass, made: map[string]bool{},
+		hc: &http.Client{Timeout: 0, Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, ResponseHeaderTimeout: 2 * time.Minute, IdleConnTimeout: 90 * time.Second, MaxIdleConnsPerHost: 4, MaxConnsPerHost: 4}}}
+	remotes[key] = d
+	return d, nil
+}
+
+var (
+	remotesMu sync.Mutex
+	remotes   = map[string]*davRemote{}
+)
+
+// putAtomic: kleine Datei so hochladen, dass Leser nie eine halb geschriebene Fassung sehen
+// (erst .part, dann umbenennen).
+func putAtomic(ctx context.Context, rm Remote, rel string, data []byte) error {
+	f, err := os.CreateTemp("", "cobis-*.tmp")
+	if err != nil {
+		return rm.PutBytes(ctx, rel, data)
+	}
+	defer os.Remove(f.Name())
+	_, err = f.Write(data)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return rm.PutBytes(ctx, rel, data)
+	}
+	return rm.Put(ctx, rel, f.Name(), nil)
 }
 
 // ---------- WebDAV ----------
@@ -443,7 +476,7 @@ func testRemote(a Access) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	if _, err := rm.List(ctx, ""); err != nil && err != errNotFound {
+	if _, err := rm.List(ctx, ""); err != nil && !errors.Is(err, errNotFound) {
 		return err
 	}
 	name := ".cobis-test-" + strconv.FormatInt(time.Now().UnixNano(), 36)

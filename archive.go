@@ -162,6 +162,32 @@ func setDecision(id, action string) {
 	writeJSON(decisionsPath(), m)
 }
 
+// mergeDecisions übernimmt Entscheidungen aus der Cloud, die hier fehlen (lokale gelten bei
+// Widerspruch – sie sind auf diesem Rechner getroffen und noch nicht hochgeladen). Liefert
+// den zusammengeführten Stand.
+func mergeDecisions(cloud map[string]string) map[string]string {
+	getDecision("") // laden
+	decMu.Lock()
+	changed := false
+	for k, v := range cloud {
+		if _, ok := decisions[k]; !ok && k != "" {
+			decisions[k] = v
+			changed = true
+		}
+	}
+	m := make(map[string]string, len(decisions))
+	for k, v := range decisions {
+		if k != "" {
+			m[k] = v
+		}
+	}
+	decMu.Unlock()
+	if changed {
+		writeJSON(decisionsPath(), m)
+	}
+	return m
+}
+
 // placeResult beschreibt, was mit einer Datei auf einer Platte passiert ist.
 type placeResult int
 
@@ -175,7 +201,7 @@ const (
 // wird je nach Entscheidung verfahren oder ein Konflikt gemeldet.
 func (r *Receiver) place(src, dst, sha string, c Conflict) (placeResult, string, error) {
 	if fi, err := os.Stat(dst); err == nil {
-		if _, sum, err := hashFile(dst); err == nil && sum == sha {
+		if sumMatches(dst, sha) {
 			return placedOK, dst, nil
 		}
 		switch getDecision(c.ID) {
@@ -185,7 +211,7 @@ func (r *Receiver) place(src, dst, sha string, c Conflict) (placeResult, string,
 			// weiter unten normal kopieren (ersetzt die vorhandene Datei)
 		case "keep2":
 			dst = altName(dst, sha)
-			if _, sum, err := hashFile(dst); err == nil && sum == sha {
+			if sumMatches(dst, sha) {
 				return placedOK, dst, nil
 			}
 		default:
@@ -205,31 +231,6 @@ func (r *Receiver) place(src, dst, sha string, c Conflict) (placeResult, string,
 	return placedOK, dst, nil
 }
 
-// placeBoth: Platte 1 entscheidet über den endgültigen Namen, Platte 2 spiegelt genau diesen.
-func (r *Receiver) placeBoth(src, dst1, main1, main2, sha string, c Conflict) (placeResult, error) {
-	res, final, err := r.place(src, dst1, sha, c)
-	if res != placedOK || final == "" || main2 == "" { // Konflikt, Fehler, „verwerfen“ oder keine Platte 2
-		return res, err
-	}
-	rel, err := filepath.Rel(main1, final)
-	if err != nil {
-		return placedError, err
-	}
-	dst2 := filepath.Join(main2, rel)
-	if _, sum, err := hashFile(dst2); err == nil && sum == sha {
-		return placedOK, nil
-	}
-	if _, err := os.Stat(dst2); err == nil && getDecision(c.ID) != "overwrite" {
-		c.ID += "|platte2"
-		res2, _, err := r.place(src, dst2, sha, c)
-		return res2, err
-	}
-	if err := copyVerified(src, dst2, sha); err != nil {
-		return placedError, err
-	}
-	return placedOK, nil
-}
-
 // altName: datei.flac → datei_2.flac (oder _3 …), freie oder bereits identische Variante.
 func altName(p, sha string) string {
 	ext := filepath.Ext(p)
@@ -239,11 +240,44 @@ func altName(p, sha string) string {
 		if _, err := os.Stat(cand); err != nil {
 			return cand
 		}
-		if _, sum, err := hashFile(cand); err == nil && sum == sha {
+		if sumMatches(cand, sha) {
 			return cand
 		}
 	}
 	return base + "_x" + ext
+}
+
+// beginConflicts/endConflicts: Konflikte werden in jedem Durchlauf neu erkannt; am Ende
+// gilt nur, was in diesem Durchlauf noch offen war.
+func (r *Receiver) beginConflicts() {
+	r.mu.Lock()
+	r.seen = map[string]Conflict{}
+	r.mu.Unlock()
+}
+
+func (r *Receiver) endConflicts() {
+	r.mu.Lock()
+	if r.seen != nil {
+		r.conflicts, r.seen = r.seen, nil
+	}
+	r.mu.Unlock()
+}
+
+// pendingFor: offene Konflikte einer Übertragung im laufenden Durchlauf.
+func (r *Receiver) pendingFor(key string) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	src := r.seen
+	if src == nil {
+		src = r.conflicts
+	}
+	n := 0
+	for _, c := range src {
+		if c.Session == key {
+			n++
+		}
+	}
+	return n
 }
 
 func (r *Receiver) addConflict(c Conflict) {
@@ -251,6 +285,9 @@ func (r *Receiver) addConflict(c Conflict) {
 	defer r.mu.Unlock()
 	if r.conflicts == nil {
 		r.conflicts = map[string]Conflict{}
+	}
+	if r.seen != nil {
+		r.seen[c.ID] = c
 	}
 	_, known := r.conflicts[c.ID]
 	r.conflicts[c.ID] = c
@@ -273,6 +310,7 @@ func (r *Receiver) decide(id, action string, all bool) {
 	}
 	for _, k := range ids {
 		delete(r.conflicts, k)
+		delete(r.seen, k)
 	}
 	r.mu.Unlock()
 	for _, k := range ids {

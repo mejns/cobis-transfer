@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-const appVersion = "0.9.7"
+const appVersion = "0.9.8"
 const (
 	portHelper   = 47831
 	portReceiver = 47832
@@ -146,6 +146,9 @@ func main() {
 	})
 	mux.HandleFunc("/api/quit", func(w http.ResponseWriter, r *http.Request) {
 		job.Stop()
+		if isRecv && !observer {
+			releaseLock() // Sperre freigeben, damit ein anderer Rechner sofort weitermachen kann
+		}
 		okJSON(w, nil)
 		go func() { time.Sleep(1500 * time.Millisecond); os.Exit(0) }()
 	})
@@ -164,37 +167,42 @@ func main() {
 				RecvConfig
 				CloudCode string `json:"cloud_code"`
 				Force     bool   `json:"platte_trotzdem"` // Rückfrage zur Plattenzuordnung bestätigt
+				Nachfolge string `json:"nachfolge"`       // Plattenwechsel: voll | ersatz
 			}
 			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 				errJSON(w, err)
 				return
 			}
-			recvCfgMu.Lock()
-			defer recvCfgMu.Unlock()
-			old := loadRecvConfig()
-			c := req.RecvConfig
-			c.Cloud, c.InboxDir = old.Cloud, old.InboxDir
-			if code := strings.TrimSpace(req.CloudCode); code != "" {
-				a, err := parseCode(code)
-				if err != nil {
-					errJSON(w, err)
-					return
-				}
-				c.Cloud = a
-			}
-			c.Disk1, c.Disk2 = strings.TrimSpace(c.Disk1), strings.TrimSpace(c.Disk2)
-			if c.Disk1 != "" && c.Disk2 != "" && (filepath.Clean(c.Disk1) == filepath.Clean(c.Disk2) || sameDisk(c.Disk1, c.Disk2)) {
-				errJSON(w, fmt.Errorf("Platte 1 und 2 liegen auf derselben Festplatte – das ist kein Backup. Wähl für Platte 2 eine andere (oder lass sie leer)"))
-				return
-			}
-			// Platten über ihre Seriennummer zuordnen; bekannte Platten nicht umwidmen.
-			c, err := applyDiskSave(old, c, req.Force)
-			if err != nil {
+			if err := saveRecvSettings(req.RecvConfig, req.CloudCode, req.Force, req.Nachfolge); err != nil {
 				errJSON(w, err)
 				return
 			}
-			if err := saveRecvConfig(c); err != nil {
+			go recv.scanOnce()
+			okJSON(w, nil)
+		})
+		mux.HandleFunc("/api/recv/erbe-aufheben", func(w http.ResponseWriter, r *http.Request) {
+			var req struct {
+				Linie int `json:"linie"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil || (req.Linie != 1 && req.Linie != 2) {
+				errJSON(w, fmt.Errorf("Platte 1 oder 2 angeben"))
+				return
+			}
+			if err := undoInheritance(loadRecvConfig(), req.Linie); err != nil {
 				errJSON(w, err)
+				return
+			}
+			recv.event("info", fmt.Sprintf("Platte %d übernimmt die Liste der vorigen Platte nicht mehr – der Abgleich befüllt sie", req.Linie))
+			go recv.scanOnce()
+			okJSON(w, nil)
+		})
+		mux.HandleFunc("/api/recv/uebernehmen", func(w http.ResponseWriter, r *http.Request) {
+			if observer {
+				errJSON(w, fmt.Errorf("der Beobachter kann den Empfänger nicht übernehmen"))
+				return
+			}
+			if active, msg, _ := recv.checkLock(loadRecvConfig(), true, true); !active {
+				errJSON(w, fmt.Errorf("%s", msg))
 				return
 			}
 			go recv.scanOnce()
@@ -225,6 +233,9 @@ func main() {
 			}
 			okJSON(w, nil)
 		})
+		if !observer {
+			onShutdown(releaseLock) // Fenster schließen: Sperre freigeben
+		}
 		go recv.Loop()
 	}
 

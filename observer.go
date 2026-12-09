@@ -15,10 +15,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -45,6 +47,8 @@ func observerByName() bool {
 	return strings.Contains(strings.ToLower(filepath.Base(os.Args[0])), "beob")
 }
 
+var verlaufMu sync.Mutex // Anhängen und Neuschreiben des Verlaufs
+
 func verlaufPath() string { return filepath.Join(appDir, recvFile("verlauf.jsonl")) }
 
 func appendVerlauf(e RecvEvent) {
@@ -52,6 +56,11 @@ func appendVerlauf(e RecvEvent) {
 		return // der Beobachter übernimmt Ralphs Verlauf komplett (saveVerlauf)
 	}
 	b, _ := json.Marshal(e)
+	verlaufMu.Lock()
+	defer verlaufMu.Unlock()
+	if e.ID <= mergedUpTo {
+		return // steht schon in der beim Zusammenführen geschriebenen Datei
+	}
 	if f, err := os.OpenFile(verlaufPath(), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644); err == nil {
 		f.Write(append(b, '\n'))
 		f.Close()
@@ -95,12 +104,15 @@ func (r *Receiver) loadVerlauf() {
 // RalphInfo: Stand von Ralphs Empfänger, wie er ihn in die Cloud meldet.
 type RalphInfo struct {
 	Zeit     string        `json:"zeit"`
+	Rechner  string        `json:"rechner,omitempty"` // Rechner, auf dem der Empfänger arbeitet
 	Version  string        `json:"version"`
 	Disks    [2]string     `json:"platten"`
 	Inbox    string        `json:"cloud"`
 	Busy     string        `json:"busy"`
 	Sessions []RecvSession `json:"sessions"`
 	Cloud    *CloudInfo    `json:"cloud_info,omitempty"`
+	Einzel   singleStats   `json:"einzel"`
+	Fruehere []string      `json:"fruehere,omitempty"`
 	Error    string        `json:"fehler,omitempty"` // nur Beobachter: Abruf fehlgeschlagen
 }
 
@@ -111,7 +123,7 @@ func (r *Receiver) publish(cfg RecvConfig) {
 		return
 	}
 	r.mu.Lock()
-	info := RalphInfo{Zeit: time.Now().Format(time.RFC3339), Version: appVersion, Disks: r.disk, Inbox: r.inbox, Busy: r.busy, Cloud: r.cloud}
+	info := RalphInfo{Zeit: time.Now().Format(time.RFC3339), Rechner: hostName(), Version: appVersion, Disks: r.disk, Inbox: r.inbox, Busy: r.busy, Cloud: r.cloud, Einzel: r.singles, Fruehere: r.formers}
 	for _, s := range r.sessions {
 		info.Sessions = append(info.Sessions, *s)
 	}
@@ -165,7 +177,7 @@ func (r *Receiver) observeOnce() {
 	var info RalphInfo
 	var buf bytes.Buffer
 	switch err := rm.Get(ctx, ".cobis/empfaenger.json", &buf); {
-	case err == errNotFound:
+	case errors.Is(err, errNotFound):
 		info.Error = "Ralphs Empfänger hat sich noch nicht gemeldet"
 	case err != nil:
 		r.setInbox("Fehler: " + err.Error())
@@ -246,10 +258,15 @@ func (r *Receiver) observeOnce() {
 		}
 	}
 	r.mu.Lock()
+	if r.ralph != nil && info.Rechner != "" && r.ralph.Rechner != "" && r.ralph.Rechner != info.Rechner {
+		r.evGen++ // anderer Rechner: Verlauf neu nummeriert – nicht als neue Ereignisse melden
+	}
 	r.sessions = sess
 	r.disk = info.Disks
 	r.busy = ""
 	r.cloud = info.Cloud
+	r.singles = info.Einzel
+	r.formers = info.Fruehere
 	ri := info
 	ri.Sessions = nil
 	ri.Cloud = nil

@@ -73,8 +73,10 @@ func roundtrip(t *testing.T, tmp, cloud string, sender, recvA Access) {
 	d1 := filepath.Join(tmp, "p1", "CoBiS_Audio")
 	os.MkdirAll(d1, 0o755)
 	saveRecvConfig(RecvConfig{Disk1: d1, Cloud: recvA})
+	steppingClock(t)
 	r := &Receiver{sessions: map[string]*RecvSession{}}
 	r.scanOnce()
+	r.scanOnce() // gelöscht wird im Durchlauf nach dem Sichern
 	if _, err := os.Stat(filepath.Join(d1, "2026", "2026_SPI", "10-12", names[1])); err != nil {
 		t.Fatal("nicht im Archiv:", err)
 	}

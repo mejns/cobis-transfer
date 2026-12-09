@@ -29,10 +29,10 @@
   .topbar { display:flex; flex-wrap:wrap; gap:6px 18px; align-items:center; font-size:13px; background:var(--card); border:1px solid var(--line); border-radius:10px; padding:8px 14px; margin-bottom:12px; }
   .tiles { display:grid; grid-template-columns:repeat(auto-fill,minmax(420px,1fr)); gap:12px; align-items:start; margin-bottom:14px; }
   .tile { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px 14px; }
-  .tile.run { border-color:#b9d1ea; } .tile.warn { border-color:#ecc98d; } .tile.ok { border-color:#a9d6c5; }
+  .tile.run { border-color:#b9d1ea; } .tile.warn { border-color:#ecc98d; } .tile.ok { border-color:#a9d6c5; } .tile.one { border-color:#cfe3b0; }
   .th { display:flex; align-items:center; gap:8px; font-size:15px; font-weight:700; }
   .kz { font-size:12px; font-weight:700; border-radius:6px; padding:1px 7px; color:#fff; background:#7fa99c; }
-  .run .kz { background:var(--blue); } .warn .kz { background:#c98a1a; } .ok .kz { background:var(--accent); }
+  .run .kz { background:var(--blue); } .warn .kz { background:#c98a1a; } .ok .kz { background:var(--accent); } .one .kz { background:#7fa35a; }
   .tg { margin-left:auto; font-size:12px; font-weight:600; border-radius:7px; padding:1px 8px; background:#e7ecea; color:var(--muted); }
   .run .tg { background:#dde9f6; color:var(--blue); } .warn .tg { background:#fbecd2; color:var(--warn); } .ok .tg { background:#d5ece4; color:var(--accent); }
   .sub { font-size:13px; color:var(--muted); margin:3px 0 6px; }
@@ -44,6 +44,9 @@
   .sess2:first-of-type { border-top:0; margin-top:0; padding-top:0; }
   .sby { display:grid; grid-template-columns:repeat(auto-fill,minmax(210px,1fr)); gap:8px; margin-bottom:14px; }
   .sby .tile { padding:8px 12px; background:#fafcfb; } .sby .th { font-size:13px; }
+  .gd { margin-top:6px; font-size:12.5px; } .gd summary { cursor:pointer; color:var(--muted); }
+  .gr { display:grid; grid-template-columns:1.6fr 1fr .8fr .6fr .6fr 1.1fr; gap:6px; padding:3px 0; border-top:1px dashed var(--line); cursor:pointer; }
+  .gr:hover { background:#f3f7f5; } .gr .gt { color:var(--muted); text-align:right; }
   .seg2 { display:inline-flex; border:1px solid rgba(255,255,255,.35); border-radius:9px; overflow:hidden; }
   .seg2 button { border:0; border-radius:0; }
   .cq { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px 16px; margin-bottom:12px; }
@@ -119,22 +122,24 @@
   <div>
     <section id="setup" class="card hidden">
       <h2>Einstellungen</h2>
-      <p class="muted">Holt die Daten der Helfer aus der Cloud, speichert sie geprüft auf Platte 1 und 2 und löscht sie danach in der Cloud.</p>
+      <p class="muted">Holt die Daten der Helfer aus der Cloud, speichert sie geprüft auf Platte 1 oder Platte 2 (beide gleichwertig) und löscht sie danach in der Cloud. Stecken beide, gleichen sie sich gegenseitig ab.</p>
       <label>Cloud-Zugang (Hauptzugang) <span class="muted" style="font-weight:400" id="cloudState"></span></label>
       <div class="row" id="cCodeRow"><input type="text" id="cCode" placeholder="COBIS-… einfügen" autocomplete="off" spellcheck="false"><button onclick="testCloud()">Verbindung prüfen</button></div>
-      <label>Platte 1 – Hauptordner des Archivs (z. B. E:\CoBiS_Audio)</label><div class="row"><input type="text" id="cD1"><button onclick="browse('cD1')">Wählen …</button></div>
-      <label>Platte 2 – Hauptordner des Backups (z. B. F:\CoBiS_Audio) <span class="muted" style="font-weight:400">– darf fehlen, Backup wird nachgeholt</span></label><div class="row"><input type="text" id="cD2"><button onclick="browse('cD2')">Wählen …</button></div>
+      <label>Platte 1 – Hauptordner (z. B. E:\CoBiS_Audio) <span class="muted" style="font-weight:400">– darf fehlen, solange Platte 2 steckt</span></label><div class="row"><input type="text" id="cD1"><button onclick="browse('cD1')">Wählen …</button></div>
+      <label>Platte 2 – Hauptordner (z. B. F:\CoBiS_Audio) <span class="muted" style="font-weight:400">– darf fehlen, solange Platte 1 steckt</span></label><div class="row"><input type="text" id="cD2"><button onclick="browse('cD2')">Wählen …</button></div>
+      <div id="erbeBox"></div>
       <div id="cErr" class="muted" style="color:var(--bad)"></div>
       <div class="actions"><button class="primary" onclick="saveCfg()">Speichern</button></div>
     </section>
 
     <div class="topbar">
-        <span><span class="dot" id="dot0"></span><b>Cloud</b> <span id="d0"></span></span>
+        <span><span class="dot" id="dot0"></span><b>Cloud</b> <span id="d0"></span> <button id="takeBtn" class="hidden" onclick="takeOver()">Hier übernehmen</button></span>
         <span id="ralphBox" class="hidden"><span class="dot" id="dotR"></span><b>Ralphs Empfänger</b> <span id="dR"></span></span>
         <span><span class="dot" id="dot1"></span><b id="l1">Platte 1</b> <span id="d1"></span></span>
         <span><span class="dot" id="dot2"></span><b id="l2">Platte 2</b> <span id="d2"></span></span>
         <span class="muted" style="margin-left:auto"><b id="tot"></b> · geprüft <span id="scan"></span></span>
     </div>
+    <div id="formerBox" class="hidden muted" style="margin:-4px 0 10px;font-size:13px"></div>
     <div id="bkBanner" class="hidden" style="margin:-4px 0 12px;background:#fbecd2;color:#8a5200;border-radius:8px;padding:8px 12px;font-size:14px"></div>
 
     <div id="cloudView" class="hidden">
@@ -143,7 +148,7 @@
         <div class="bar b1" style="height:10px;margin:8px 0 6px"><div id="cqBar"></div></div>
         <div class="muted" id="cqNote"></div></div>
       <table class="ctab"><thead><tr><th>Übertragung</th><th>Stand</th><th style="text-align:right">Dateien</th><th style="text-align:right">Größe</th><th style="text-align:right">ältestes</th></tr></thead><tbody id="cqRows"></tbody></table>
-      <p class="muted" style="margin-top:8px">Nur lesen – hier wird nichts gelöscht. Ralphs Empfänger löscht jede Datei in der Cloud, sobald sie geprüft auf Platte 1 liegt. Die kleinen Protokolle bleiben, bis die Übertragung komplett ist.</p>
+      <p class="muted" style="margin-top:8px">Nur lesen – hier wird nichts gelöscht. Ralphs Empfänger löscht jede Datei in der Cloud, sobald sie geprüft auf einer Platte liegt. Die kleinen Protokolle bleiben, bis die Übertragung komplett ist.</p>
     </div>
     <div id="ovView">
     <div class="sec" id="secData">Übertragungen</div>
@@ -177,6 +182,17 @@
         <button onclick="decideAll('discard')">Neue verwerfen</button>
         <button onclick="$('cmodal').classList.add('hidden'); cHidden=true">Später</button>
       </span>
+    </div>
+  </div>
+</div>
+<div id="nfmodal" class="modal hidden">
+  <div class="card">
+    <h2>Neue Platte – was ist mit der bisherigen?</h2>
+    <p id="nfText" style="white-space:pre-line"></p>
+    <div id="nfChoices"></div>
+    <div class="actions" style="flex-wrap:wrap">
+      <button onclick="nfChoose(false)">Abbrechen</button>
+      <button class="primary" onclick="nfChoose(true)">Übernehmen</button>
     </div>
   </div>
 </div>
@@ -233,18 +249,55 @@ function alarm(ev){
 document.addEventListener("click", () => { if (unread && document.hasFocus()) { unread = 0; renderBell(); } });
 
 function toggleSetup(){ $("setup").classList.toggle("hidden"); if (!$("setup").classList.contains("hidden")) cfgShown = false; }
-async function saveCfg(force){
+async function saveCfg(force, nachfolge){
   $("cErr").textContent = "";
-  try { await api("/api/recv/config", {cloud_code:$("cCode").value, platte1:$("cD1").value, platte2:$("cD2").value, platte_trotzdem:!!force}); $("cCode").value=""; $("setup").classList.add("hidden"); cfgShown = false; poll(); }
+  try { await api("/api/recv/config", {cloud_code:$("cCode").value, platte1:$("cD1").value, platte2:$("cD2").value, platte_trotzdem:!!force, nachfolge:nachfolge||""}); $("cCode").value=""; $("setup").classList.add("hidden"); cfgShown = false; poll(); }
   catch(e){
-    const ask = "RÜCKFRAGE: ";
+    const ask = "RÜCKFRAGE: ", nf = "NACHFOLGE: ";
     if (!force && e.message.startsWith(ask)) {
-      if (confirm(e.message.slice(ask.length))) return saveCfg(true);
+      if (confirm(e.message.slice(ask.length))) return saveCfg(true, nachfolge);
       $("cErr").textContent = "Nicht gespeichert.";
+      return;
+    }
+    if (e.message.startsWith(nf)) { // (auch erneut, wenn inzwischen eine weitere Platte gewechselt wurde)
+      const body = e.message.slice(nf.length), nl = body.indexOf("\n");
+      const lines = (/^Linien=([\d,]+)/.exec(body)||[,"1"])[1].split(",");
+      $("nfText").textContent = nl >= 0 ? body.slice(nl+1) : body;
+      $("nfChoices").innerHTML = lines.map(n => `<div style="margin:8px 0"><b>Bisherige Platte ${n}:</b>
+        <label style="display:inline;margin-left:10px;font-weight:400"><input type="radio" name="nf${n}" value="voll"> ist voll (bleibt Archiv)</label>
+        <label style="display:inline;margin-left:10px;font-weight:400"><input type="radio" name="nf${n}" value="ersatz"> wird ersetzt</label></div>`).join("");
+      window._nfLines = lines;
+      $("nfmodal").classList.remove("hidden");
+      window._nfForce = force;
       return;
     }
     $("cErr").textContent = e.message;
   }
+}
+function nfChoose(ok){
+  if (!ok) { $("nfmodal").classList.add("hidden"); $("cErr").textContent = "Nicht gespeichert."; return; }
+  const ans = [];
+  for (const n of window._nfLines||[]) {
+    const v = (document.querySelector(`input[name=nf${n}]:checked`)||{}).value;
+    if (!v) { alert("Bitte für Platte " + n + " wählen: voll oder ersetzt."); return; }
+    ans.push(n + ":" + v);
+  }
+  // Warnung nur, wenn genau die als „voll“ gewählte Platte nicht als voll erkannt wurde
+  const txt = $("nfText").textContent;
+  const warnVoll = ans.filter(a => a.endsWith(":voll")).some(a => { const n = a.split(":")[0];
+    const seg = (txt.split("Neue Platte ").find(x => x.startsWith(n + ":")) || ""); return /ACHTUNG/.test(seg); });
+  if (warnVoll &&
+      !confirm("Wirklich „voll“? Die Dateien der bisherigen Platte werden dann NICHT auf die neue kopiert – das ist nur richtig, wenn die bisherige Platte voll und in Ordnung ist und als Archiv aufbewahrt wird.")) return;
+  $("nfmodal").classList.add("hidden");
+  saveCfg(window._nfForce, ans.join(","));
+}
+async function takeOver(){
+  if (!confirm("Den Empfänger auf diesem Rechner übernehmen? Der andere Rechner hört dann auf zu laden und zu löschen und zeigt nur noch an. Nur übernehmen, wenn der andere Rechner aus ist oder nicht mehr gebraucht wird.")) return;
+  try { await api("/api/recv/uebernehmen", {}); poll(); } catch(e){ alert(e.message); }
+}
+async function undoErbe(n){
+  if (!confirm("Platte " + n + " soll die Liste der vollen Vorgängerin nicht mehr übernehmen? Der Abgleich kopiert dann alles von der anderen Platte auf Platte " + n + " (und Dateien, die nur auf der Vorgängerin liegen, sobald sie angeschlossen wird). Das kann viel Platz und Zeit brauchen.")) return;
+  try { await api("/api/recv/erbe-aufheben", {linie:n}); poll(); } catch(e){ alert(e.message); }
 }
 async function testCloud(){
   $("cloudState").textContent = "– wird geprüft …";
@@ -299,8 +352,8 @@ function evWas(e){
   if (e.was) return e.was;
   if (e.art==="neu") return "Neue Übertragung";
   if (e.art==="komplett") return "Komplett auf beiden Platten";
-  if (e.art==="backup") return "Platte 2 fehlt – Backup wird nachgeholt";
-  if (e.art==="info" && /Quittung/.test(e.text)) return "Alles auf Platte 1 – Quittung an den Helfer";
+  if (e.art==="backup") return "Gesichert (1 Kopie) – zweite Platte folgt";
+  if (e.art==="info" && /Quittung/.test(e.text)) return "Alles gesichert – Quittung an den Helfer";
   const i = (e.text||"").indexOf(": "); return i>0 ? e.text.slice(i+2) : e.text;
 }
 // Zeitpunkte je Übertragung aus dem Verlauf
@@ -315,9 +368,9 @@ function stampsByKey(evs){
 function sstate(s){
   const tot = s.dateien_gesamt||0;
   if (s.komplett) return ["ok","komplett ✓"];
-  if (s.pruefsummenfehler) return ["warn","Prüfsummenfehler"];
-  if (s.phase_helfer==="done" && tot && s.gesichert>=tot && (s.gesichert2||0)<tot) return ["warn","Backup fehlt"];
-  if (s.platte1_fehlt) return ["warn","Platte 1 fehlt"];
+  if (s.pruefsummenfehler) return ["warn","Prüfsummenfehler"];  // Dateien, die wiederholt scheitern
+  if (s.phase_helfer==="done" && tot && s.gesichert>=tot && (s.gesichert_beide||0)<tot) return ["one","gesichert (1 Kopie)"];
+  if (s.keine_platte) return ["warn","keine Platte"];
   if (s.phase_helfer==="convert" || s.phase_helfer==="scan") {
     const stale = s.aktualisiert_helfer && (Date.now()-new Date(s.aktualisiert_helfer)) > 3600e3;
     return stale ? ["warn","Helfer pausiert"] : ["run","kommt gerade an"]; }
@@ -333,25 +386,54 @@ function prow(label, n, tot, cls, extra, doneAt){
 function sessBlock(s, st){
   const tot = s.dateien_gesamt||0, up = s.hochgeladen || s.angekommen || 0, [cls] = sstate(s);
   const head = `<div class="sub">Aufnahmen <b style="color:var(--ink)">${esc(d10(s.erste_aufnahme)||"?")} – ${esc(d10(s.letzte_aufnahme)||"?")}</b> · ${nf(tot)} Dateien · ${fmtBytes(s.flac_bytes_gesichert||0)} gesichert${s.helfer? " · "+esc(s.helfer):""}</div>`;
-  if (cls === "ok") return `<div class="sess2" data-p="${esc(s.ordner||"")}" title="Ordner öffnen">${head}<div class="ft">Platte 1 ✓ ${st.p1?dmhm(st.p1):""} · Platte 2 ✓ ${st.p2?dmhm(st.p2):""} · Quittung gesendet · in der Cloud gelöscht</div></div>`;
+  if (cls === "ok") return `<div class="sess2" data-p="${esc(s.ordner||"")}" title="Ordner öffnen">${head}<div class="ft">Platte 1 ✓ · Platte 2 ✓ ${st.p2?dmhm(st.p2):""} · Quittung gesendet ${st.p1?dmhm(st.p1):""} · in der Cloud gelöscht</div></div>`;
   let foot = [];
   if (s.aktualisiert_helfer && s.phase_helfer!=="done") foot.push("Helfer meldet sich "+ago(s.aktualisiert_helfer));
   if (s.phase_helfer==="done" && up>=tot) foot.push("Helfer ist fertig");
   foot.push("repariert "+s.repariert+" · unbrauchbar "+s.unbrauchbar);
   let warn = "";
   const [, tag] = sstate(s);
-  if (tag==="Backup fehlt") warn = "Platte 2 anschließen – das Backup läuft dann von selbst.";
-  else if (tag==="Platte 1 fehlt") warn = "Platte 1 anschließen – sonst kann nichts gesichert werden.";
-  else if (tag==="Prüfsummenfehler") warn = s.pruefsummenfehler+" Dateien kamen beschädigt an und werden neu geladen.";
+  if (tag==="gesichert (1 Kopie)") warn = "Liegt erst auf einer Platte. Die zweite Kopie entsteht beim Abgleich, sobald beide Platten stecken.";
+  else if (tag==="keine Platte") warn = "Platte 1 oder Platte 2 anschließen – sonst kann nichts gesichert werden.";
+  else if (tag==="Prüfsummenfehler") warn = s.pruefsummenfehler+" Datei(en) lassen sich wiederholt nicht sichern (Details im Verlauf) – neuer Versuch stündlich.";
   else if (tag==="Helfer pausiert") warn = "Der Helfer hat sich seit über einer Stunde nicht gemeldet (Rechner aus?). Es geht weiter, sobald er wieder läuft.";
   if (s.hinweis) warn = (warn? warn+" ":"") + s.hinweis;
   return `<div class="sess2" data-p="${esc(s.ordner||"")}" title="Ordner öffnen">${head}
     ${prow("beim Helfer", up, tot, "b1")}
-    ${prow("Platte 1", s.gesichert||0, tot, "b2", fmtBytes(s.flac_bytes_gesichert||0), st.p1)}
-    ${prow("Platte 2", s.gesichert2||0, tot, "b3", "", st.p2)}
+    ${prow("Platte 1", s.gesichert1||0, tot, "b2", fmtBytes(s.flac_bytes_gesichert||0))}
+    ${prow("Platte 2", s.gesichert2||0, tot, "b3", "")}
     <div class="ft">${foot.join(" · ")}</div>${warn? `<div class="ft w">${esc(warn)}</div>`:""}</div>`;
 }
-const RANK = {warn:0, run:1, ok:2};
+// Mehrere offene Übertragungen einer Station (z. B. monatsweise hochgeladen): eine
+// gemeinsame Übersicht mit Gesamtfortschritt, die Zeiträume aufklappbar darunter.
+function groupBlock(list, stamps){
+  const sum = f => list.reduce((a,s)=>a+(f(s)||0),0);
+  const tot = sum(s=>s.dateien_gesamt), up = sum(s=>s.hochgeladen||s.angekommen), g1 = sum(s=>s.gesichert1), g2 = sum(s=>s.gesichert2), b = sum(s=>s.flac_bytes_gesichert);
+  // Datum „TT.MM.JJJJ …“ oder „JJJJ-MM-TT …“ sortierbar machen
+  const sk = x => { const m = /^(\d\d)\.(\d\d)\.(\d{4})(.*)$/.exec(x||""); return m ? m[3]+"-"+m[2]+"-"+m[1]+m[4] : (x||""); };
+  const bySk = (a,b) => sk(a).localeCompare(sk(b));
+  const first = list.map(s=>s.erste_aufnahme||"").filter(Boolean).sort(bySk)[0], last = list.map(s=>s.letzte_aufnahme||"").filter(Boolean).sort(bySk).pop();
+  const helfer = [...new Set(list.map(s=>s.helfer).filter(Boolean))].join(", ");
+  const warns = [...new Set(list.map(s => { const [,tag] = sstate(s); return tag==="gesichert (1 Kopie)" ? "Teils erst auf einer Platte – die zweite Kopie entsteht beim Abgleich, sobald beide Platten stecken." : tag==="keine Platte" ? "Platte 1 oder Platte 2 anschließen – sonst kann nichts gesichert werden." : tag==="Helfer pausiert" ? "Der Helfer hat sich seit über einer Stunde nicht gemeldet (Rechner aus?). Es geht weiter, sobald er wieder läuft." : ""; }).concat(list.map(s=>s.hinweis||"")).filter(Boolean))];
+  const fresh = list.map(s=>s.aktualisiert_helfer||"").filter(Boolean).sort().pop();
+  const busy = list.some(s => s.phase_helfer && s.phase_helfer!=="done");
+  const foot = [];
+  if (busy && fresh) foot.push("Helfer meldet sich "+ago(fresh));
+  if (!busy && up>=tot) foot.push("Helfer ist fertig");
+  foot.push("repariert "+sum(s=>s.repariert)+" · unbrauchbar "+sum(s=>s.unbrauchbar));
+  const rows = list.slice().sort((a,b)=>bySk(a.erste_aufnahme, b.erste_aufnahme)).map(s => {
+    const t = s.dateien_gesamt||0, u = s.hochgeladen||s.angekommen||0, [, tag] = sstate(s);
+    const pc = n => t ? Math.min(100, Math.round(100*n/t)) + " %" : "–";
+    return `<div class="gr" data-p="${esc(s.ordner||"")}" title="Ordner öffnen"><span>${esc(d10(s.erste_aufnahme)||"?")} – ${esc(d10(s.letzte_aufnahme)||"?")}</span><span>${nf(t)} Dateien</span><span>Helfer ${u>=t&&t?"✓":pc(u)}</span><span>P1 ${pc(s.gesichert1||0)}</span><span>P2 ${pc(s.gesichert2||0)}</span><span class="gt">${esc(tag)}</span></div>`;
+  }).join("");
+  return `<div class="sess2 grp"><div class="sub">Aufnahmen <b style="color:var(--ink)">${esc(d10(first)||"?")} – ${esc(d10(last)||"?")}</b> · ${list.length} Übertragungen · ${nf(tot)} Dateien · ${fmtBytes(b)} gesichert${helfer? " · "+esc(helfer):""}</div>
+    ${prow("beim Helfer", up, tot, "b1")}
+    ${prow("Platte 1", g1, tot, "b2", fmtBytes(b))}
+    ${prow("Platte 2", g2, tot, "b3")}
+    <div class="ft">${foot.join(" · ")}</div>${warns.map(w=>`<div class="ft w">${esc(w)}</div>`).join("")}
+    <details class="gd"><summary>Zeiträume einzeln (${list.length})</summary>${rows}</details></div>`;
+}
+const RANK = {warn:0, run:1, one:2, ok:3};
 function renderTiles(sessions, evs){
   const stamps = stampsByKey(evs), now = Date.now();
   const byStation = {};
@@ -367,14 +449,17 @@ function renderTiles(sessions, evs){
       return;
     }
     const states = recent.map(sstate); const worst = states.slice().sort((a,b)=>RANK[a[0]]-RANK[b[0]])[0];
-    tiles.push({rank: RANK[worst[0]], html: `<div class="tile ${worst[0]}"><div class="th"><span class="kz">${esc(code)}</span>${esc(name)}<span class="tg">${esc(worst[1])}</span></div>${
-      recent.map(s => sessBlock(s, stamps[s.key]||{})).join("")}</div>`});
+    const open = recent.filter(s => !s.komplett), done = recent.filter(s => s.komplett);
+    const body = open.length > 1 ? groupBlock(open, stamps) + done.map(s => sessBlock(s, stamps[s.key]||{})).join("")
+                                 : recent.map(s => sessBlock(s, stamps[s.key]||{})).join("");
+    tiles.push({rank: RANK[worst[0]], html: `<div class="tile ${worst[0]}"><div class="th"><span class="kz">${esc(code)}</span>${esc(name)}<span class="tg">${esc(worst[1])}</span></div>${body}</div>`});
   });
   tiles.sort((a,b)=>a.rank-b.rank);
   $("stations").innerHTML = tiles.map(t=>t.html).join("");
   $("secData").textContent = tiles.length ? "Übertragungen" : "Übertragungen – gerade keine";
   $("standby").innerHTML = sby.join(""); $("secSby").classList.toggle("hidden", !sby.length);
-  $("stations").querySelectorAll(".sess2").forEach(el => el.onclick = () => el.dataset.p && openFolder(el.dataset.p));
+  $("stations").querySelectorAll(".sess2:not(.grp)").forEach(el => el.onclick = () => el.dataset.p && openFolder(el.dataset.p));
+  $("stations").querySelectorAll(".gr").forEach(el => el.onclick = (ev) => { ev.stopPropagation(); el.dataset.p && openFolder(el.dataset.p); });
   const known = new Set(Object.keys(byStation));
   $("nodata").innerHTML = STATIONS.filter(([c]) => !known.has(c) && c!=="TEST").map(([c,n]) => `<div title="${esc(n)}"><span class="code">${esc(c)}</span>${esc(n)}</div>`).join("");
 }
@@ -416,13 +501,13 @@ function renderCloud(c, sessions){
   $("cqUsed").textContent = fmtBytes(c.used); $("cqOf").textContent = c.quota ? "von " + fmtBytes(c.quota) + (c.tarif ? " (laut Tarif)" : "") + " belegt (" + p.toFixed(0) + " %) · frei " + fmtBytes(Math.max(0,c.quota-c.used)) : "belegt (Gesamtgröße meldet die Cloud nicht)";
   $("cqBar").style.width = p+"%"; $("cqBar").style.background = p>85 ? "var(--bad)" : p>70 ? "#c98a1a" : "";
   $("cqTime").textContent = "Stand " + (c.zeit||"");
-  $("cqNote").textContent = !c.quota ? "" : p>85 ? "Fast voll – Helfer können bald nicht mehr hochladen. Platte 1 prüfen oder Speicher vergrößern (BX21 = 5 TB)." :
+  $("cqNote").textContent = !c.quota ? "" : p>85 ? "Fast voll – Helfer können bald nicht mehr hochladen. Prüfen, ob eine Platte angeschlossen ist und der Empfänger läuft." :
     p>70 ? "Gut gefüllt – im Blick behalten." : "Genug Platz.";
   const sk = Object.fromEntries(sessions.map(s=>[s.key,s]));
   const items = (c.items||[]).slice().sort((a,b)=> b.bytes-a.bytes);
   const stand = it => { const s = sk[it.key]||{};
     if (it.audio===0) return '<span class="chip ok">nur Protokolle</span>';
-    if (s.platte1_fehlt) return '<span class="chip warn">wartet – Platte 1 fehlt</span>';
+    if (s.keine_platte) return '<span class="chip warn">wartet – keine Platte</span>';
     if (["convert","scan"].includes(s.phase_helfer)) return '<span class="chip run">Helfer lädt hoch · Ralph holt ab</span>';
     return '<span class="chip run">Ralph holt ab</span>'; };
   const ageTxt = iso => { if (!iso) return "–"; const h = (Date.now()-new Date(iso))/36e5; return h<1 ? "< 1 Std" : h<48 ? Math.round(h)+" Std" : Math.round(h/24)+" Tage"; };
@@ -431,6 +516,20 @@ function renderCloud(c, sessions){
       <td class="n">${nf(it.audio)}${it.logs? `<div class="muted" style="font-size:11px">+ ${it.logs} Protokolle</div>`:""}</td><td class="n">${fmtBytes(it.bytes)}</td><td class="n">${ageTxt(it.aelteste)}</td></tr>`; }).join("");
   if (c.system) h += `<tr><td colspan="3" class="muted">Programmdaten (.cobis: Stand, Verlauf)</td><td class="n muted">${fmtBytes(c.system)}</td><td></td></tr>`;
   $("cqRows").innerHTML = h || '<tr><td colspan="5" class="muted">Die Cloud ist leer – alles abgeholt.</td></tr>';
+}
+// Hinweis „N Dateien nur auf Platte X, älteste seit N Tagen“ (gelb ab 14, rot ab 30 Tagen)
+function renderSingles(e){
+  const n1 = e.nur_platte1||0, n2 = e.nur_platte2||0, b = $("bkBanner");
+  if (!e.bekannt || !(n1+n2)) { b.classList.add("hidden"); return; }
+  const days = e.aelteste ? Math.floor((Date.now()-new Date(e.aelteste))/864e5) : 0;
+  const parts = [];
+  if (n1) parts.push(nf(n1) + " Dateien nur auf Platte 1");
+  if (n2) parts.push(nf(n2) + " Dateien nur auf Platte 2");
+  const other = n1 && n2 ? "die jeweils andere Platte" : n1 ? "Platte 2" : "Platte 1";
+  b.textContent = (days>=14 ? "⚠ " : "") + parts.join(", ") + (days>0 ? ", älteste seit " + days + (days===1?" Tag":" Tagen") : "") + ". Schließ " + other + " an – der Abgleich läuft dann von selbst.";
+  b.style.background = days>=30 ? "#fdecea" : days>=14 ? "#fbecd2" : "#eef2f0";
+  b.style.color = days>=30 ? "#b3261e" : days>=14 ? "#8a5200" : "var(--ink)";
+  b.classList.remove("hidden");
 }
 function render(){
   const d = state, cfg = d.config || {};
@@ -445,12 +544,13 @@ function render(){
     $("ralphBox").classList.remove("hidden");
     const r = d.ralph || {};
     const fresh = r.zeit && (Date.now() - new Date(r.zeit)) < 15*60e3;
-    $("dR").textContent = r.fehler ? r.fehler : (r.zeit ? (fresh ? "läuft" : "nicht aktiv") + " · zuletzt gemeldet " + ago(r.zeit) + (r.version ? " · Version " + r.version : "") + (r.cloud && r.cloud !== "ok" ? " · " + r.cloud : "") : "–");
+    $("dR").textContent = r.fehler ? r.fehler : (r.zeit ? (fresh ? "läuft" : "nicht aktiv") + " · zuletzt gemeldet " + ago(r.zeit) + (r.rechner ? " · Rechner " + r.rechner : "") + (r.version ? " · Version " + r.version : "") + (r.cloud && r.cloud !== "ok" ? " · " + r.cloud : "") : "–");
     $("dotR").style.background = fresh && !r.fehler ? "#2d8f77" : "#b3261e";
   }
   const [d1,d2] = (d.disks || ["",""]).map(x => x || "");
   $("d1").textContent = d1; $("d2").textContent = d2;
-  $("d0").textContent = d.inbox || ""; $("dot0").style.background = d.inbox === "ok" ? "#2d8f77" : "#b3261e";
+  $("d0").textContent = d.inbox || "";
+  $("takeBtn").classList.toggle("hidden", obs || !d.sperre); $("dot0").style.background = d.inbox === "ok" ? "#2d8f77" : "#b3261e";
   $("dot1").style.background = d1.startsWith("ok") ? "#2d8f77" : "#b3261e";
   $("dot2").style.background = d2.startsWith("ok") ? "#2d8f77" : "#b3261e";
   $("scan").textContent = d.last_scan;
@@ -461,16 +561,23 @@ function render(){
   const sessions = d.sessions || [];
   let secured = 0; sessions.forEach(s => secured += s.flac_bytes_gesichert||0);
   $("tot").textContent = sessions.length + " Übertragungen · " + fmtBytes(secured);
-  let gap = 0; sessions.forEach(s => gap += Math.max(0, (s.gesichert||0) - (s.gesichert2||0)));
-  $("bkBanner").classList.toggle("hidden", !gap);
-  $("bkBanner").textContent = gap ? "⚠ " + gap + " Dateien liegen nur auf Platte 1. Schließ Platte 2 an – das Backup läuft dann von selbst." : "";
+  renderSingles(d.einzel || {});
+  const erbe = d.erbe || ["",""];
+  const erbeHtml = obs ? "" : erbe.map((x,i) => x ? `<p class="muted">Platte ${i+1} übernimmt die Liste der vollen Platte ${esc(x)} (deren Dateien werden nicht kopiert). <button onclick="undoErbe(${i+1})">Zurücknehmen</button></p>` : "").join("");
+  if ($("erbeBox").dataset.h !== erbeHtml) { $("erbeBox").innerHTML = erbeHtml; $("erbeBox").dataset.h = erbeHtml; }
+  const fr = d.fruehere || [];
+  $("formerBox").classList.toggle("hidden", !fr.length);
+  $("formerBox").textContent = fr.length ? "Angeschlossen, nur Quelle für den Abgleich: " + fr.join(", ") : "";
   const evsAll = d.events || [];
   renderTiles(sessions, evsAll);
   if (view === "cl") renderCloud(d.cloud, sessions);
   renderConflicts(d.conflicts || []);
   const evs = d.events || [];
+  // Verlauf aus der Cloud zusammengeführt (anderer Rechner): nicht als neue Ereignisse melden
+  if (window._evGen !== undefined && window._evGen !== d.verlauf_gen) lastEv = evs.length ? Math.max(...evs.map(e=>e.id)) : lastEv;
+  window._evGen = d.verlauf_gen;
   if (lastEv !== null) evs.filter(e => e.id > lastEv && e.art !== "info").forEach(alarm);
-  if (evs.length) lastEv = Math.max(lastEv ?? 0, evs[evs.length-1].id); else if (lastEv === null) lastEv = 0;
+  if (evs.length) lastEv = Math.max(lastEv ?? 0, ...evs.map(e=>e.id)); else if (lastEv === null) lastEv = 0;
   renderEvents(evs, sessions);
 }
 async function poll(){

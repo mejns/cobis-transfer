@@ -116,7 +116,7 @@ var senderGoFiles = []string{"preview.go", "job.go", "history.go", "upload.go", 
 var goSkipCalls = map[string]bool{"logf": true, "event": true, "sevent": true, "Println": true, "Printf": true, "tr": true, "MustCompile": true}
 
 // Meldungen nur für Ralph/Jonas (Empfänger/Beobachter) – bleiben deutsch.
-var goReceiverOnly = []string{"Platte 1 und 2 liegen auf derselben Festplatte", "unbekannte Entscheidung", "CoBiS-Empfänger",
+var goReceiverOnly = []string{"Platte 1 und 2 liegen auf derselben Festplatte", "unbekannte Entscheidung", "CoBiS-Empfänger", "der Beobachter kann den Empfänger",
 	"nicht gefunden"} // errNotFound: interner Marker
 
 func TestGoMessagesTranslated(t *testing.T) {

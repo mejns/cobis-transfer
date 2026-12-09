@@ -34,6 +34,8 @@ var (
 	volSerial = volumeSerial
 	diskRoots = archiveRoots
 	splitVol  = splitVolume
+	// sameDiskCheck: liegen beide Ordner auf derselben Festplatte?
+	sameDiskCheck = sameDisk
 )
 
 // recvCfgMu schützt Laden–Ändern–Speichern der Empfänger-Einstellungen
@@ -242,12 +244,7 @@ func applyDiskSave(old, c RecvConfig, force bool) (RecvConfig, error) {
 		case oldID == "" && pathSame && len(ledgerKeys()) > 0:
 			asks = append(asks, fmt.Sprintf("Für %s ist noch keine Seriennummer gespeichert. Unter %s steckt die Festplatte %s. Ist das wirklich %s? Nur bestätigen, wenn du sicher bist – bei einer Verwechslung könnten Dateien aus der Cloud gelöscht werden, die auf der echten %s fehlen.", name, path, s, name, name))
 		case oldID != "" && pathSame:
-			asks = append(asks, fmt.Sprintf("Unter %s steckt eine neue Festplatte (Seriennummer %s). Als neue %s einrichten? Die bisherige %s gilt danach als frühere Platte und kann nicht mehr verwendet werden.", path, s, name, name))
-		}
-		if i == 0 && oldID != "" && old.Disk2ID != "" && strings.TrimSpace(old.Disk2) != "" {
-			if n := backupBacklog(); n > 0 {
-				asks = append(asks, fmt.Sprintf("Platte 2 hat noch nicht alles von Platte 1 (%d Dateien fehlen). Diese Dateien liegen danach nur auf der bisherigen Platte 1. Trotzdem die neue Platte 1 einrichten?", n))
-			}
+			asks = append(asks, fmt.Sprintf("Unter %s steckt eine neue Festplatte (Seriennummer %s). Als neue %s einrichten? Die bisherige %s gilt danach als frühere Platte (wird nur noch gelesen).", path, s, name, name))
 		}
 		*id = s
 		newKnown[s] = name
@@ -279,20 +276,6 @@ func ledgerKeys() []string {
 	}
 	sort.Strings(keys)
 	return keys
-}
-
-// backupBacklog: Dateien, die auf Platte 1 gesichert sind, auf Platte 2 aber noch fehlen.
-func backupBacklog() int {
-	n := 0
-	for _, k := range ledgerKeys() {
-		l1, l2 := loadLedgers(k)
-		for f, e := range l1 {
-			if l2[f] != e.sha {
-				n++
-			}
-		}
-	}
-	return n
 }
 
 // ledgerSample: bis zu max Archivpfade (relativ), die laut Ledger auf Platte 1 bzw.

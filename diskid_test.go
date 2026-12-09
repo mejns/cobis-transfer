@@ -18,10 +18,15 @@ func fakeDrives(t *testing.T) (a, b string, serial map[string]string) {
 		os.MkdirAll(filepath.Join(d, "CoBiS_Audio"), 0o755)
 	}
 	serial = map[string]string{}
-	oldS, oldR, oldV, oldApp := volSerial, diskRoots, splitVol, appDir
+	oldS, oldR, oldV, oldApp, oldSD := volSerial, diskRoots, splitVol, appDir, sameDiskCheck
+	sameDiskCheck = func(x, y string) bool {
+		vx, _ := splitVol(x)
+		vy, _ := splitVol(y)
+		return vx != "" && vx == vy
+	}
 	appDir = filepath.Join(base, "app")
 	os.MkdirAll(appDir, 0o755)
-	t.Cleanup(func() { volSerial, diskRoots, splitVol, appDir = oldS, oldR, oldV, oldApp })
+	t.Cleanup(func() { volSerial, diskRoots, splitVol, appDir, sameDiskCheck = oldS, oldR, oldV, oldApp, oldSD })
 	splitVol = func(p string) (string, string) {
 		for _, r := range []string{a, b} {
 			if p == r || strings.HasPrefix(p, r+string(filepath.Separator)) {
@@ -146,11 +151,11 @@ func TestApplyDiskSave(t *testing.T) {
 	if c3, err := applyDiskSave(c, RecvConfig{Disk1: filepath.Join(a, "Neu"), Disk2: p2}, false); err != nil || c3.Disk1ID != "P1" {
 		t.Fatalf("Ordner ohne Platte: %+v %v", c3, err)
 	}
-	// B2/B5: neue Platte 1 unter gleichem Ordner, Platte 2 mit Rückstand → Rückfrage (beides)
+	// B2: neue Platte 1 unter gleichem Ordner → Rückfrage (Anzahl/Nachfolge fragt saveRecvSettings)
 	serial[a] = "NEU1"
 	writeLedger(t, "S1_x", "Data/a.flac\tsha1\t2026/x/a.flac")
 	_, err = applyDiskSave(c, RecvConfig{Disk1: p1, Disk2: p2}, false)
-	if err == nil || !strings.HasPrefix(err.Error(), askPrefix) || !strings.Contains(err.Error(), "Platte 2 hat noch nicht alles") || !strings.Contains(err.Error(), "neue Festplatte") {
+	if err == nil || !strings.HasPrefix(err.Error(), askPrefix) || !strings.Contains(err.Error(), "neue Festplatte") {
 		t.Fatalf("Rückfrage: %v", err)
 	}
 	// ohne eingerichtete Platte 2 keine Rückstand-Frage (keine Dauerblockade)
