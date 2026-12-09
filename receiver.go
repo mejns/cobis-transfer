@@ -25,7 +25,12 @@ type RecvConfig struct {
 	InboxDir string `json:"eingang,omitempty"` // alt: lokaler/synchronisierter Ordner (nur Tests)
 	Disk1    string `json:"platte1"`
 	Disk2    string `json:"platte2"`
-	Cloud    Access `json:"cloud"` // Hauptzugang zum Cloud-Speicher
+	// Volume-Seriennummern der Platten (diskid.go); leer = noch nicht bekannt.
+	Disk1ID string `json:"platte1_id,omitempty"`
+	Disk2ID string `json:"platte2_id,omitempty"`
+	// Alle Platten, die schon einmal Platte 1 oder 2 waren (Seriennummer → Rolle, seit).
+	Known map[string]string `json:"platten_bekannt,omitempty"`
+	Cloud Access            `json:"cloud"` // Hauptzugang zum Cloud-Speicher
 	// CloudTB: Größe des Cloud-Speichers laut Tarif (Hetzner meldet sie nicht); 0 = 1 TB (BX11).
 	CloudTB float64 `json:"cloud_tb,omitempty"`
 }
@@ -229,8 +234,10 @@ func (r *Receiver) scanOnce() (more bool) {
 	scanMu.Lock()
 	defer scanMu.Unlock()
 	cfg := loadRecvConfig()
-	d1, ok1 := diskOK(cfg.Disk1)
-	d2, ok2 := diskOK(cfg.Disk2)
+	var s1, s2 diskState
+	cfg, s1, s2 = r.checkDisks(cfg)
+	d1, ok1 := s1.Msg, s1.OK
+	d2, ok2 := s2.Msg, s2.OK
 	if ok1 && isDriveRoot(cfg.Disk1) {
 		d1, ok1 = "wähl einen Unterordner (z. B. E:\\CoBiS_Audio), nicht das ganze Laufwerk", false
 	}
@@ -445,6 +452,11 @@ files:
 		c := Conflict{ID: key + "|" + e.Flac, Station: stName, Session: key, File: filepath.Base(e.Flac)}
 
 		// 1) Platte 1
+		if !done1 && ok1 && !stillDisk(cfg.Disk1, cfg.Disk1ID) {
+			r.event("fehler", "Platte 1 wurde während des Sicherns abgezogen oder getauscht – Durchlauf abgebrochen, nichts weiter gesichert")
+			ok1, ok2 = false, false
+			break files
+		}
 		if !done1 && ok1 {
 			r.mu.Lock()
 			r.busy = "Sichere " + filepath.Base(e.Flac)
@@ -492,6 +504,11 @@ files:
 					from = filepath.Join(cfg.Disk1, l1.rel)
 				}
 				dst2 := filepath.Join(cfg.Disk2, l1.rel)
+				if !stillDisk(cfg.Disk2, cfg.Disk2ID) {
+					r.event("fehler", "Platte 2 wurde während des Sicherns abgezogen oder getauscht – Backup wird später nachgeholt")
+					ok2 = false
+					continue
+				}
 				c2 := c
 				c2.ID += "|platte2"
 				res, _, err := r.place(from, dst2, e.SHA256, c2)
@@ -512,7 +529,7 @@ files:
 	}
 
 	// Logs: JJJJ/JJJJ_KÜR/JJJJMMTT_<Name>, Datum = letzter Eintrag (Platte 1 führt, Platte 2 spiegelt)
-	if ok1 {
+	if ok1 && stillDisk(cfg.Disk1, cfg.Disk1ID) {
 		filepath.WalkDir(filepath.Join(dir, "logs"), func(p string, d os.DirEntry, err error) error {
 			if err != nil || d.IsDir() {
 				return nil
@@ -529,7 +546,7 @@ files:
 			c := Conflict{ID: key + "|log|" + d.Name(), Station: strings.TrimSpace(s.Station + " " + s.StationName), Session: key, File: d.Name()}
 			dst1 := filepath.Join(cfg.Disk1, stationYearDir(t.Year(), short), name)
 			main2 := ""
-			if ok2 {
+			if ok2 && stillDisk(cfg.Disk2, cfg.Disk2ID) {
 				main2 = cfg.Disk2
 			}
 			if res, _ := r.placeBoth(p, dst1, cfg.Disk1, main2, sum, c); res == placedConflict {

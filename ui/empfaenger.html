@@ -233,10 +233,18 @@ function alarm(ev){
 document.addEventListener("click", () => { if (unread && document.hasFocus()) { unread = 0; renderBell(); } });
 
 function toggleSetup(){ $("setup").classList.toggle("hidden"); if (!$("setup").classList.contains("hidden")) cfgShown = false; }
-async function saveCfg(){
+async function saveCfg(force){
   $("cErr").textContent = "";
-  try { await api("/api/recv/config", {cloud_code:$("cCode").value, platte1:$("cD1").value, platte2:$("cD2").value}); $("cCode").value=""; $("setup").classList.add("hidden"); cfgShown = false; poll(); }
-  catch(e){ $("cErr").textContent = e.message; }
+  try { await api("/api/recv/config", {cloud_code:$("cCode").value, platte1:$("cD1").value, platte2:$("cD2").value, platte_trotzdem:!!force}); $("cCode").value=""; $("setup").classList.add("hidden"); cfgShown = false; poll(); }
+  catch(e){
+    const ask = "RÜCKFRAGE: ";
+    if (!force && e.message.startsWith(ask)) {
+      if (confirm(e.message.slice(ask.length))) return saveCfg(true);
+      $("cErr").textContent = "Nicht gespeichert.";
+      return;
+    }
+    $("cErr").textContent = e.message;
+  }
 }
 async function testCloud(){
   $("cloudState").textContent = "– wird geprüft …";

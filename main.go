@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-const appVersion = "0.9.6"
+const appVersion = "0.9.7"
 const (
 	portHelper   = 47831
 	portReceiver = 47832
@@ -163,11 +163,14 @@ func main() {
 			var req struct {
 				RecvConfig
 				CloudCode string `json:"cloud_code"`
+				Force     bool   `json:"platte_trotzdem"` // Rückfrage zur Plattenzuordnung bestätigt
 			}
 			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 				errJSON(w, err)
 				return
 			}
+			recvCfgMu.Lock()
+			defer recvCfgMu.Unlock()
 			old := loadRecvConfig()
 			c := req.RecvConfig
 			c.Cloud, c.InboxDir = old.Cloud, old.InboxDir
@@ -182,6 +185,12 @@ func main() {
 			c.Disk1, c.Disk2 = strings.TrimSpace(c.Disk1), strings.TrimSpace(c.Disk2)
 			if c.Disk1 != "" && c.Disk2 != "" && (filepath.Clean(c.Disk1) == filepath.Clean(c.Disk2) || sameDisk(c.Disk1, c.Disk2)) {
 				errJSON(w, fmt.Errorf("Platte 1 und 2 liegen auf derselben Festplatte – das ist kein Backup. Wähl für Platte 2 eine andere (oder lass sie leer)"))
+				return
+			}
+			// Platten über ihre Seriennummer zuordnen; bekannte Platten nicht umwidmen.
+			c, err := applyDiskSave(old, c, req.Force)
+			if err != nil {
+				errJSON(w, err)
 				return
 			}
 			if err := saveRecvConfig(c); err != nil {

@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/mewkiz/flac"
 	"github.com/mewkiz/flac/frame"
@@ -213,6 +215,14 @@ func metadataBlocks(wi *WavInfo, origName string) []*meta.Block {
 			tags = append(tags, [2]string{"COBIS_REPARIERT", r})
 		}
 	}
+	// GUANO zusätzlich als normale FLAC-Tags, damit Programme die Angaben (Zeit, Ort,
+	// Temperatur …) direkt aus der FLAC lesen können. Original-Chunk bleibt unten erhalten.
+	for _, c := range append(append([]RawChunk{}, wi.Before...), wi.After...) {
+		if c.ID == "guan" {
+			tags = append(tags, guanoTags(c.Data)...)
+			break
+		}
+	}
 	blocks := []*meta.Block{{
 		Header: meta.Header{Type: meta.TypeVorbisComment, Length: 1},
 		Body:   &meta.VorbisComment{Vendor: "CoBiS-Sender", Tags: tags},
@@ -295,4 +305,37 @@ func hashFile(p string) (int64, string, error) {
 		return 0, "", err
 	}
 	return n, hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// guanoTags: GUANO-Text („GUANO|Version: 1.0\nKey: Value\n…“) als Vorbis-Kommentare.
+// Ganzer Text unter „GUANO“, jedes Feld zusätzlich als „GUANO|<Key>“.
+func guanoTags(data []byte) [][2]string {
+	txt := strings.TrimRight(strings.TrimLeft(string(data), "\x00"), "\x00 \r\n")
+	if !strings.HasPrefix(txt, "GUANO|") || !utf8.ValidString(txt) {
+		return nil
+	}
+	tags := [][2]string{{"GUANO", txt}}
+	for _, line := range strings.Split(strings.ReplaceAll(txt, "\r\n", "\n"), "\n") {
+		k, v, ok := strings.Cut(line, ":")
+		k, v = strings.TrimSpace(k), strings.TrimSpace(v)
+		if !ok || k == "" || v == "" {
+			continue
+		}
+		name := "GUANO|" + strings.Map(func(r rune) rune {
+			if r < 0x20 || r > 0x7D || r == '=' { // Vorbis: nur ASCII 0x20–0x7D ohne „=“
+				return '_'
+			}
+			return r
+		}, k)
+		if strings.HasPrefix(k, "GUANO|") {
+			name = strings.Map(func(r rune) rune {
+				if r < 0x20 || r > 0x7D || r == '=' {
+					return '_'
+				}
+				return r
+			}, k) // „GUANO|Version“ nicht doppelt präfixen
+		}
+		tags = append(tags, [2]string{name, v})
+	}
+	return tags
 }

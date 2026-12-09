@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sort"
 )
 
 // WavFormat beschreibt das PCM-Format einer Datei.
@@ -196,7 +197,48 @@ func scanForChunks(info *WavInfo, head []byte) (*WavInfo, error) {
 	}
 	info.DataOffset = int64(i + 8)
 	finishData(info, int64(binary.LittleEndian.Uint32(head[i+4:i+8])))
+	info.Before = rescueMetaChunks(head[:i])
 	return info, nil
+}
+
+// rescueMetaChunks: Bei beschädigter Chunk-Struktur die Metadaten von Wildlife
+// Acoustics (GUANO „guan“, „wamd“) trotzdem retten, wenn sie vollständig vor den
+// Audiodaten liegen.
+func rescueMetaChunks(head []byte) []RawChunk {
+	type found struct {
+		pos int
+		c   RawChunk
+	}
+	var fs []found
+	for _, id := range []string{"guan", "wamd"} {
+		for off := 0; ; {
+			k := bytes.Index(head[off:], []byte(id))
+			if k < 0 {
+				break
+			}
+			p := off + k
+			off = p + 4
+			if p+8 > len(head) {
+				break
+			}
+			sz := int(binary.LittleEndian.Uint32(head[p+4 : p+8]))
+			if sz <= 0 || sz > 1<<20 || p+8+sz > len(head) {
+				continue
+			}
+			body := head[p+8 : p+8+sz]
+			if id == "guan" && !bytes.HasPrefix(bytes.TrimLeft(body, "\x00"), []byte("GUANO|")) {
+				continue
+			}
+			fs = append(fs, found{p, RawChunk{ID: id, Data: append([]byte(nil), body...)}})
+			break // je Kennung nur der erste passende
+		}
+	}
+	sort.Slice(fs, func(a, b int) bool { return fs[a].pos < fs[b].pos })
+	var out []RawChunk
+	for _, f := range fs {
+		out = append(out, f.c)
+	}
+	return out
 }
 
 func readTrailingChunks(f *os.File, info *WavInfo) {

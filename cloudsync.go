@@ -238,6 +238,10 @@ func (r *Receiver) syncCloud(cfg RecvConfig) ([]cloudSession, bool, error) {
 // cleanupCloud: alles, was auf Platte 1 gesichert ist, in der Cloud und im
 // Zwischenspeicher löschen; Quittung hochladen; Anzahl „hochgeladen“ setzen.
 func (r *Receiver) cleanupCloud(cfg RecvConfig, sessions []cloudSession) {
+	if !stillDisk(cfg.Disk1, cfg.Disk1ID) { // nur löschen, wenn wirklich Platte 1 steckt
+		logf("Cloud nicht aufgeräumt: Platte 1 nicht (mehr) eindeutig erkannt")
+		return
+	}
 	rm, err := openRemote(cfg.Cloud)
 	if err != nil {
 		return
