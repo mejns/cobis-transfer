@@ -13,6 +13,7 @@ package main
 // bleiben in der Cloud; defekte Originale werden wie Audio nach dem Sichern gelöscht.
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -656,6 +657,16 @@ func securedOnDisk(lines [2]*archLine, key, name, sha string, size int64, before
 }
 
 func defektKey(name string) string { return "defekt/" + name }
+
+// readCloudReceipt: vorhandene Quittung lesen (für die zweite Quittung „beide Platten“).
+func readCloudReceipt(ctx context.Context, rm Remote, cs *cloudSession) Receipt {
+	var b bytes.Buffer
+	var q Receipt
+	if rm.Get(ctx, path.Join(cs.rel, "quittung.json"), &b) == nil {
+		json.Unmarshal(b.Bytes(), &q)
+	}
+	return q
+}
 
 // sendReceipt: Quittung für den Helfer direkt in die Cloud.
 func sendReceipt(ctx context.Context, rm Remote, cs *cloudSession, q Receipt) error {

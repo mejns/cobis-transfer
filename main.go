@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-const appVersion = "0.9.10"
+const appVersion = "0.9.11"
 const (
 	portHelper   = 47831
 	portReceiver = 47832
@@ -284,7 +284,7 @@ func errJSON(w http.ResponseWriter, err error) {
 func apiState(w http.ResponseWriter, r *http.Request) {
 	js := job.Status()
 	if js.TrDir != "" {
-		js.Receipt = readReceipt(js.TrDir)
+		js.Receipt = receiptFor(js.TrDir, js.SessionID, js.SessionDir)
 	}
 	okJSON(w, map[string]any{
 		"version":        appVersion,

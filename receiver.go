@@ -67,6 +67,7 @@ type RecvSession struct {
 	NoDisk       bool      `json:"keine_platte"`    // keine Platte angeschlossen
 	Folder       string    `json:"ordner"`
 	Notified     bool      `json:"komplett_gemeldet,omitempty"` // „komplett“ schon einmal gemeldet
+	ReceiptBoth  bool      `json:"quittung_beide,omitempty"`    // Quittung „auf beiden Platten“ an den Helfer gesendet
 	Leistung     *perfInfo `json:"leistung,omitempty"`          // Leistung beim Helfer (ab Sender 0.9.9)
 	Format       int       `json:"format,omitempty"`            // 2 = ab 0.9.8 (gleichwertige Platten)
 }
@@ -360,6 +361,24 @@ func (r *Receiver) scan(force bool) (more bool) {
 	r.loadInheritance(ctx, rm, reg, lines)
 	r.showInheritance(reg, lines)
 	defer r.publishAll(cfg, lines)
+	// Lebenszeichen während langer Runden (Download + Abgleich), damit der Beobachter nicht
+	// „nicht aktiv“ zeigt und Plattenänderungen früh sieht
+	hb := make(chan struct{})
+	defer close(hb)
+	go func() {
+		t := time.NewTicker(heartbeatEvery)
+		defer t.Stop()
+		for {
+			select {
+			case <-hb:
+				return
+			case <-t.C:
+				if lockActive() {
+					r.publish(cfg)
+				}
+			}
+		}
+	}()
 
 	sessions, err := r.fetchSessions(ctx, rm)
 	if err != nil {
@@ -781,14 +800,61 @@ func (r *Receiver) processSession(ctx context.Context, rm Remote, cs *cloudSessi
 		zr = s.FirstFile + " – " + s.LastFile
 	}
 	total := s.TotalFiles
+	complete, receiptBoth := s.Complete && !partial, s.ReceiptBoth
+	lacking := !partial && s.Both < s.TotalFiles // wirklich etwas nicht auf beiden Platten
 	r.mu.Unlock()
+	fp := st.Fingerprint
+	if complete && fp == "" {
+		// ohne Fingerabdruck kann der Sender die Freigabe nicht zuordnen → nächste Runde
+		if _, seen := fpWarned.LoadOrStore(key, true); !seen {
+			logf("Quittung %s: Fingerabdruck fehlt in status.json – „beide Platten“ später", key)
+		}
+		complete = false
+	}
 
 	if needReceipt && mine {
-		q := Receipt{Empfangen: time.Now().Format("02.01.2006 15:04"), Dateien: total, Station: name, Zeitraum: zr}
+		q := Receipt{Empfangen: time.Now().Format("02.01.2006 15:04"), Dateien: total, Station: name, Zeitraum: zr, Fingerabdruck: fp}
+		if complete {
+			q.BeidePlatten, q.Komplett = true, q.Empfangen
+		}
 		if err := sendReceipt(ctx, rm, cs, q); err != nil {
 			logf("Quittung %s: %v", key, err)
 		} else {
+			if complete {
+				r.mu.Lock()
+				s.ReceiptBoth = true
+				r.mu.Unlock()
+			}
 			r.sevent("info", s, "Alles gesichert – Quittung an den Helfer", "Quittung an den Helfer gesendet: "+name+" ("+key+")")
+		}
+	} else if complete && !receiptBoth && mine && cs.hasReceipt {
+		// zweite Quittung: jetzt auf beiden Platten → der Helfer darf formatieren
+		q := readCloudReceipt(ctx, rm, cs)
+		if q.Empfangen == "" {
+			q = Receipt{Empfangen: time.Now().Format("02.01.2006 15:04"), Station: name, Zeitraum: zr}
+		}
+		q.Dateien, q.Fingerabdruck = total, fp
+		q.BeidePlatten, q.Komplett = true, time.Now().Format("02.01.2006 15:04")
+		if err := sendReceipt(ctx, rm, cs, q); err != nil {
+			logf("Quittung (beide Platten) %s: %v", key, err)
+		} else {
+			r.mu.Lock()
+			s.ReceiptBoth = true
+			r.mu.Unlock()
+			r.sevent("info", s, "Auf beiden Platten – Helfer darf formatieren", "Quittung „auf beiden Platten“ an den Helfer gesendet: "+name+" ("+key+")")
+		}
+	} else if lacking && receiptBoth && mine && cs.hasReceipt {
+		// nicht mehr komplett (neue Dateien in derselben Übertragung o. Ä.): Freigabe zurücknehmen
+		q := readCloudReceipt(ctx, rm, cs)
+		if q.Empfangen == "" {
+			q = Receipt{Empfangen: time.Now().Format("02.01.2006 15:04"), Station: name, Zeitraum: zr}
+		}
+		q.Dateien, q.Fingerabdruck = total, fp
+		q.BeidePlatten, q.Komplett = false, ""
+		if err := sendReceipt(ctx, rm, cs, q); err == nil {
+			r.mu.Lock()
+			s.ReceiptBoth = false
+			r.mu.Unlock()
 		}
 	}
 	if announceGap {
@@ -798,6 +864,8 @@ func (r *Receiver) processSession(ctx context.Context, rm Remote, cs *cloudSessi
 		r.sevent("komplett", s, "Komplett auf beiden Platten", "Vollständig auf beiden Platten gesichert: "+name+" ("+key+")")
 	}
 }
+
+var fpWarned sync.Map
 
 // recountGone: Übertragungen, die nicht mehr in der Cloud liegen (schon gesichert und dort
 // gelöscht), zählt processSession nicht mehr. Damit ihre Anzeige trotzdem nachzieht – vor

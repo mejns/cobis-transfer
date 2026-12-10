@@ -91,7 +91,7 @@ func history() []HistoryItem {
 					h.TrFiles++
 				}
 			}
-			h.Receipt = readReceipt(s.TrDir)
+			h.Receipt = receiptFor(s.TrDir, fp, s.Dir)
 		}
 		out = append(out, h)
 	}
@@ -139,6 +139,9 @@ func (j *Job) StartTransferOnly(fp string, cfg Config) error {
 		TotalFiles: sf.TotalFiles, DoneFiles: sf.TotalFiles, TotalBytes: 1, DoneBytes: 1, Transfer: true,
 		TrDir: trDir, FirstFile: sf.FirstFile, LastFile: sf.LastFile}
 	j.meta = sf.statusMeta
+	if j.meta.Fingerprint == "" {
+		j.meta.Fingerprint = fp // sonst ginge status.json ohne Fingerabdruck in die Cloud
+	}
 	j.cancel = cancel
 	j.current = map[string]bool{}
 	j.started = time.Now()

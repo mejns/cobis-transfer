@@ -117,7 +117,13 @@ type RalphInfo struct {
 }
 
 // publish (Ralphs Empfänger): Stand + Verlauf in die Cloud schreiben.
+var heartbeatEvery = 5 * time.Minute
+
+var pubMu sync.Mutex // Lebenszeichen und Rundenende nicht gleichzeitig
+
 func (r *Receiver) publish(cfg RecvConfig) {
+	pubMu.Lock()
+	defer pubMu.Unlock()
 	rm, err := openRemote(cfg.Cloud)
 	if err != nil {
 		return
@@ -128,21 +134,30 @@ func (r *Receiver) publish(cfg RecvConfig) {
 		info.Sessions = append(info.Sessions, *s)
 	}
 	changed := r.evChanged
+	r.evChanged = false // vor dem Lesen zurücksetzen: ein Ereignis währenddessen setzt es wieder
 	r.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	b, _ := json.Marshal(info)
+	resetChanged := func() {
+		if changed {
+			r.mu.Lock()
+			r.evChanged = true
+			r.mu.Unlock()
+		}
+	}
 	if err := rm.PutBytes(ctx, ".cobis/empfaenger.json", b); err != nil {
 		logf("Stand in die Cloud melden: %v", err)
+		resetChanged()
 		return
 	}
 	if changed {
-		if vb, err := os.ReadFile(verlaufPath()); err == nil {
-			if err := rm.PutBytes(ctx, ".cobis/verlauf.jsonl", vb); err == nil {
-				r.mu.Lock()
-				r.evChanged = false
-				r.mu.Unlock()
-			}
+		vb, err := os.ReadFile(verlaufPath())
+		if err == nil {
+			err = rm.PutBytes(ctx, ".cobis/verlauf.jsonl", vb)
+		}
+		if err != nil {
+			resetChanged()
 		}
 	}
 }

@@ -65,7 +65,7 @@ func roundtrip(t *testing.T, tmp, cloud string, sender, recvA Access) {
 	if _, err := os.Stat(filepath.Join(cloud, "S10", filepath.Base(sess), "audio", names[0])); err != nil {
 		t.Fatal("nicht hochgeladen:", err)
 	}
-	if up := loadUploaded(sess); len(up) != 3 {
+	if up := loadUploaded(sess); len(up) != 4 || !up[kennungFile] {
 		t.Fatalf("Ledger: %v", up)
 	}
 
@@ -90,7 +90,7 @@ func roundtrip(t *testing.T, tmp, cloud string, sender, recvA Access) {
 	if s == nil || s.Secured != 2 || s.Uploaded != 2 {
 		t.Fatalf("Sitzung: %+v", s)
 	}
-	fetchReceipt(filepath.Base(sess))
+	fetchReceipt(filepath.Base(sess), nil)
 	if readReceipt(cloudPrefix+filepath.Base(sess)) == nil {
 		t.Fatal("Sender sieht Quittung nicht")
 	}

@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path"
@@ -178,6 +179,15 @@ func (j *Job) upload(ctx context.Context, sessionDir string, final bool) error {
 		return err
 	}
 	defer ledger.Close()
+	// Kennung der Übertragung (einmalig, vor allen weiteren Dateien): Nur wenn sie in der Cloud
+	// liegt, ist der Ordner dort noch der ursprüngliche. Sie bürgt nur für Dateien, die im
+	// Upload-Protokoll NACH ihr stehen (Voraussetzung, damit der Sender lokal löscht).
+	if !done[kennungFile] && ensureKennung(sessionDir) == nil {
+		if err := rm.Put(ctx, path.Join(name, kennungFile), filepath.Join(sessionDir, kennungFile), func(int64) {}); err == nil {
+			ledger.WriteString(kennungFile + "\n")
+			ledger.Sync()
+		}
+	}
 	var lmu sync.Mutex
 	var firstErr error
 	var errCount int
@@ -283,12 +293,13 @@ var (
 	}{}
 )
 
-// cloudReceipt liest quittung.json (höchstens alle 3 Minuten je Sitzung).
+// cloudReceipt liest quittung.json (alle 3 Minuten je Sitzung, mit „beide Platten“ alle 30).
 func cloudReceipt(name string) *Receipt {
 	rcMu.Lock()
 	c, ok := rcCache[name]
 	rcMu.Unlock()
-	if ok && (c.r != nil || time.Since(c.t) < 3*time.Minute) {
+	// mit „beide Platten“ alle 30 Minuten nachsehen (Rücknahme möglich), sonst alle 3 Minuten
+	if ok && ((c.r != nil && c.r.BeidePlatten && time.Since(c.t) < 30*time.Minute) || time.Since(c.t) < 3*time.Minute) {
 		return c.r
 	}
 	// im Hintergrund nachsehen, damit die Oberfläche nicht wartet
@@ -296,22 +307,24 @@ func cloudReceipt(name string) *Receipt {
 	rcCache[name] = struct {
 		r *Receipt
 		t time.Time
-	}{nil, time.Now()}
+	}{c.r, time.Now()} // bisherige Quittung bleibt sichtbar, bis die neue gelesen ist
 	rcMu.Unlock()
-	go fetchReceipt(name)
-	return nil
+	go fetchReceipt(name, c.r)
+	return c.r
 }
 
-func fetchReceipt(name string) {
-	var r *Receipt
+func fetchReceipt(name string, old *Receipt) {
+	r := old // nicht lesbar (Netz): bisherige behalten
 	if rm, err := openRemote(accessFor(stationOfDir(name))); err == nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		var b bytes.Buffer
-		if rm.Get(ctx, path.Join(name, "quittung.json"), &b) == nil {
+		if err := rm.Get(ctx, path.Join(name, "quittung.json"), &b); err == nil {
 			var q Receipt
 			if json.Unmarshal(b.Bytes(), &q) == nil && q.Empfangen != "" {
 				r = &q
 			}
+		} else if errors.Is(err, errNotFound) || os.IsNotExist(err) {
+			r = nil
 		}
 		cancel()
 	}

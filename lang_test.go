@@ -111,7 +111,7 @@ func TestUIScriptTranslated(t *testing.T) {
 // Go: Meldungen des Senders müssen in tr("…", "…") stehen.
 // Nicht geprüft: Protokoll (logf), Empfänger-Ereignisse, Konsole des Erstell-Scripts, Bericht für CoBiS.
 var senderGoFiles = []string{"preview.go", "job.go", "history.go", "upload.go", "wavfix.go", "verify.go", "encode.go",
-	"multistation.go", "update.go", "config.go", "remote.go", "main.go", "pickdir_windows.go"}
+	"multistation.go", "update.go", "config.go", "remote.go", "main.go", "pickdir_windows.go", "platz.go"}
 
 var goSkipCalls = map[string]bool{"logf": true, "event": true, "sevent": true, "Println": true, "Printf": true, "tr": true, "MustCompile": true}
 

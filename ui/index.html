@@ -342,7 +342,7 @@ async function loadHistory(){
       const of = T(" von ", " of ");
       const conv = h.umgewandelt ? "✓" : `${h.dateien_fertig}${of}${h.dateien_gesamt||"?"}`;
       const up = h.uebertragung ? (h.hochgeladen>=h.hochzuladen && h.hochzuladen ? "✓" : `${h.hochgeladen}${of}${h.hochzuladen}`) : "–";
-      const rc = h.quittung ? "✓ "+esc2(h.quittung.empfangen) : (h.uebertragung && h.umgewandelt ? T("wartet", "waiting") : "–");
+      const rc = h.quittung ? (h.quittung.beide_platten ? "✓✓ "+esc2(h.quittung.komplett||h.quittung.empfangen) : "✓ "+esc2(h.quittung.empfangen)+" "+T("(2. Sicherung folgt)", "(2nd backup to come)")) : (h.uebertragung && h.umgewandelt ? T("wartet", "waiting") : "–");
       let btn = "";
       if (h.aktiv) btn = '<span class="muted">' + T("läuft gerade", "running now") + '</span>';
       else if (h.festplatte_fehlt) btn = '<span class="muted">' + T("⚠ Festplatte nicht angeschlossen.", "⚠ Hard drive not connected.") + '</span>';
@@ -389,7 +389,7 @@ function render(){
   $("run").classList.toggle("hidden", needSetup || !active);
 
   const rcs = state.receipts || [];
-  $("rcList").innerHTML = rcs.map(r => `<div class="banner" style="background:#dff1ea;border-color:#9fd3bf;color:#14513f">✅ <b>${esc2(r.quittung.station||r.name)}</b>${r.quittung.zeitraum? " ("+esc2(r.quittung.zeitraum)+")":""}: ${T("alle Daten sind bei CoBiS angekommen", "all data has arrived at CoBiS")} (${esc2(r.quittung.empfangen)}). ${T("SD-Karte und externe Festplatte dürfen formatiert werden.", "The SD card and the external hard drive may be formatted.")}
+  $("rcList").innerHTML = rcs.map(r => `<div class="banner" style="background:#dff1ea;border-color:#9fd3bf;color:#14513f">✅ <b>${esc2(r.quittung.station||r.name)}</b>${r.quittung.zeitraum? " ("+esc2(r.quittung.zeitraum)+")":""}: ${T("alle Daten sind bei CoBiS doppelt gesichert", "all data is stored twice at CoBiS")} (${esc2(r.quittung.komplett||r.quittung.empfangen)}). ${T("SD-Karte und externe Festplatte dürfen formatiert werden.", "The SD card and the external hard drive may be formatted.")}
     <button style="margin-left:8px;padding:4px 10px" onclick="ackRc('${esc2(r.id)}')">OK</button></div>`).join("");
   const open = (state.open||[]);
   $("resumeBanner").classList.add("hidden"); // ersetzt durch „Bisherige Übertragungen“
@@ -408,7 +408,7 @@ function render(){
     $("eta").textContent = running0 && j.phase==="convert" ? fmtEta(eta) : "";
     const verb = j.mode==="flac" ? T("Prüfen", "Check") : T("Umwandeln", "Convert");
     $("lgA").textContent = verb;
-    $("lnA").innerHTML = convDone ? "<b>" + T("✓ fertig", "✓ done") + "</b> · "+j.total_files+T(" Dateien auf der Festplatte", " files on the hard drive")
+    $("lnA").innerHTML = convDone ? "<b>" + T("✓ fertig", "✓ done") + "</b> · "+j.total_files+T(" Dateien umgewandelt", " files converted")
       : `<b>${Math.floor(pA)} %</b> · ${j.done_files}${T(" von ", " of ")}${j.total_files} ${T("Dateien", "files")} (${fmtBytes(j.total_bytes)})`
         + (j.conv_rate_mbs ? ` · ${j.conv_rate_mbs.toFixed(0)} MB/s` : "") + (running0 && j.conv_eta>0 ? " · "+fmtEnd(j.conv_eta) : "");
     $("lnBwrap").classList.toggle("hidden", !j.transfer);
@@ -426,7 +426,7 @@ function render(){
     $("runTitle").textContent = {scan:T("Karte wird durchsucht …", "Searching card …"), convert:conv, done:T("Fertig ✓", "Done ✓"), stopped:T("Angehalten", "Paused"), error:T("Es ist ein Problem aufgetreten", "A problem occurred")}[j.phase] || "";
     $("stepConv").textContent = j.transfer ? "2 · "+verb+T(" & Hochladen", " & upload") : "2 · "+verb;
     const msg = j.message || "";
-    $("runMsg").textContent = (!running0 || !j.transfer || /unterbrochen|Versuch|Fortsetzung|fortgesetzt|interrupted|try|Resum/.test(msg)) ? msg : "";
+    $("runMsg").textContent = (!running0 || !j.transfer || /unterbrochen|Versuch|Fortsetzung|fortgesetzt|fast voll|interrupted|try|Resum|almost full/.test(msg)) ? msg : "";
     $("sRep").textContent = j.repaired; $("sBad").textContent = j.unusable + (j.errors? " (+"+j.errors+T(" Fehler)", " errors)"):"");
     $("sFirst").textContent = j.first_file_date||"–"; $("sLast").textContent = j.last_file_date||"–";
     $("cur").textContent = (j.current&&j.current.length) ? T("Gerade: ", "Now: ")+j.current.join(", ") : "";
@@ -444,10 +444,13 @@ function render(){
     $("runErr").classList.toggle("hidden", j.phase!=="error"); if (j.phase==="error") $("runErr").textContent = j.message;
     $("stepConv").className = allDone ? "done" : "on";
     const rc = j.quittung;
-    $("stepRc").className = rc ? "done" : (allDone ? "on" : "");
+    const rcBoth = rc && rc.beide_platten;
+    $("stepRc").className = rcBoth ? "done" : (allDone ? "on" : "");
     $("rcWait").classList.toggle("hidden", !(allDone && j.transfer && !rc));
     $("rcOk").classList.toggle("hidden", !rc);
-    if (rc) $("rcOk").innerHTML = `✅ <b>${T("Alle Daten sind bei CoBiS angekommen", "All data has arrived at CoBiS")}</b> (${esc2(rc.empfangen)}, ${rc.dateien} ${T("Dateien", "files")}).<br>${T("SD-Karte und Festplatte dürfen jetzt formatiert werden. Danke!", "The SD card and the hard drive may now be formatted. Thank you!")}`;
+    $("rcOk").style.background = rcBoth ? "#dff1ea" : "#eef3f8"; $("rcOk").style.borderColor = rcBoth ? "#9fd3bf" : "#c9d9ea"; $("rcOk").style.color = rcBoth ? "#14513f" : "";
+    if (rcBoth) $("rcOk").innerHTML = `✅ <b>${T("Alle Daten sind bei CoBiS doppelt gesichert", "All data is stored twice at CoBiS")}</b> (${esc2(rc.komplett||rc.empfangen)}, ${rc.dateien} ${T("Dateien", "files")}).<br>${T("SD-Karte und Festplatte dürfen jetzt formatiert werden. Danke!", "The SD card and the hard drive may now be formatted. Thank you!")}`;
+    else if (rc) $("rcOk").innerHTML = `☑️ <b>${T("Alle Daten sind bei CoBiS angekommen", "All data has arrived at CoBiS")}</b> (${esc2(rc.empfangen)}, ${rc.dateien} ${T("Dateien", "files")}).<br>${T("Die zweite Sicherung bei CoBiS folgt noch. Bis dahin bitte die SD-Karte <b>nicht</b> formatieren – hier erscheint dann ein grüner Hinweis.", "The second backup at CoBiS is still to come. Until then please do <b>not</b> format the SD card – a green message will appear here.")}`;
     document.title = running ? Math.floor(pct)+" % · CoBiS-Sender" : "CoBiS-Sender";
   }
 }
@@ -463,7 +466,7 @@ const TOUR = () => [
   {el:"pick", t:T("1 · SD-Karte wählen", "1 · Choose SD card"), h:T("Karte einstecken, „Karte wählen …“, Laufwerk auswählen.", "Insert the card, click “Choose card …”, select the drive.")},
   {el:"startBtn", t:"2 · Start", h:T("Anzahl und Zeitraum prüfen, dann „Start“.", "Check the number and the period, then click “Start”.")},
   {el:"run", t:T("3 · Umwandeln & Hochladen", "3 · Convert & upload"), h:T("Läuft von selbst, ggf. über Stunden. Fenster offen lassen. Anhalten oder Ausschalten geht jederzeit – es geht danach weiter.", "Runs by itself, possibly for hours. Keep the window open. You can pause or switch off at any time – it continues afterwards.")},
-  {t:T("4 · Bei CoBiS angekommen", "4 · Arrived at CoBiS"), h:T("Erst bei der grünen Meldung „Alle Daten sind bei CoBiS angekommen“ SD-Karte und Festplatte formatieren.", "Only format the SD card and the hard drive after the green message “All data has arrived at CoBiS”.")},
+  {t:T("4 · Bei CoBiS angekommen", "4 · Arrived at CoBiS"), h:T("Erst bei der grünen Meldung „Alle Daten sind bei CoBiS doppelt gesichert“ SD-Karte und Festplatte formatieren.", "Only format the SD card and the hard drive after the green message “All data is stored twice at CoBiS”.")},
   {el:"histBox", t:T("Bisherige Übertragungen", "Previous transfers"), h:T("Stand früherer Übertragungen, hier auch fortsetzen. ✕ entfernt nur den Eintrag.", "Status of earlier transfers, you can also continue them here. ✕ only removes the entry.")},
   {t:T("Probleme?", "Problems?"), h:T("Screenshot an CoBiS schicken. Danke fürs Mithelfen!", "Send a screenshot to CoBiS. Thanks for helping!")}
 ];

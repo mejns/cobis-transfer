@@ -39,6 +39,10 @@ const liesmichSender = `CoBiS-Sender – kurze Anleitung
    - Dann die SD-Karte (oder den Ordner mit den Aufnahmen) wählen und starten.
    - Umwandeln und Hochladen laufen gleichzeitig. Wird es unterbrochen,
      macht das Programm beim nächsten Start dort weiter.
+   - SD-Karte erst formatieren, wenn der Sender grün meldet „Alle Daten sind
+     bei CoBiS doppelt gesichert“.
+   - Wird die Festplatte voll, löscht der Sender selbst ältere FLAC-Dateien,
+     die schon bei CoBiS gesichert sind. Du musst dort nichts löschen.
 
 Fragen? Melde dich bei Jonas Buddemeier (CoBiS).
 `
@@ -76,6 +80,10 @@ const readmeSender = `CoBiS-Sender – quick guide
    - Then choose the SD card (or the folder with the recordings) and start.
    - Converting and uploading run at the same time. If interrupted, the
      program continues where it stopped the next time you start it.
+   - Only format the SD card when the sender shows the green message
+     “All data is stored twice at CoBiS”.
+   - If the hard drive gets full, the sender itself deletes older FLAC files
+     that are already backed up at CoBiS. You never need to delete anything there.
 
 Questions? Please contact Jonas Buddemeier (CoBiS).
 `

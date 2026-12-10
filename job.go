@@ -558,6 +558,7 @@ func (j *Job) run(ctx context.Context, src string, cfg Config) error {
 		}
 	}
 	saveSession(fp, sessionDir, src)
+	setSessionTotal(fp, len(wavs))
 	j.set(func(s *JobStatus) { s.SessionID = fp })
 	j.mu.Lock()
 	j.meta = statusMeta{Station: cfg.StationCode, StationName: cfg.StationName, Helper: cfg.Helper, Fingerprint: fp, Recorder: prefix}
@@ -565,13 +566,21 @@ func (j *Job) run(ctx context.Context, src string, cfg Config) error {
 
 	statePath := filepath.Join(sessionDir, "state.jsonl")
 	done := loadState(statePath)
+	// vom Sender selbst gelöscht, weil hochgeladen und bei CoBiS gesichert → nicht neu umwandeln
+	gone := loadFreed(sessionDir)
+	upl := loadUploaded(sessionDir)
+	for k := range gone {
+		if !upl[k] {
+			delete(gone, k)
+		}
+	}
 
 	var total, doneBytes int64
 	var todo []srcFile
 	resumed := 0
 	for _, w := range wavs {
 		total += w.Size
-		if e, ok := done[w.Rel]; ok && entryStillValid(e, audioDir) {
+		if e, ok := done[w.Rel]; ok && (entryStillValid(e, audioDir) || (e.Flac != "" && e.Status != "fehler" && gone["audio/"+e.Flac])) {
 			doneBytes += w.Size
 			resumed++
 		} else {
@@ -579,7 +588,14 @@ func (j *Job) run(ctx context.Context, src string, cfg Config) error {
 		}
 	}
 	var remaining int64 = total - doneBytes
-	if free, ok := freeSpace(cfg.TargetDir); ok && free < uint64(float64(remaining)*0.8)+(1<<30) {
+	need := uint64(float64(remaining)*0.8) + (1 << 30)
+	if !cfg.Cloud.Empty() {
+		// mit Cloud: gesicherte Altdaten werden bei Bedarf gelöscht, notfalls wartet die
+		// Umwandlung (waitForRoom) – kein Abbruch wegen Platz
+		if free, ok := freeSpaceFn(filepath.Dir(sessionDir)); ok && free < need {
+			makeRoom(ctx, filepath.Dir(sessionDir), need, sessionDir)
+		}
+	} else if free, ok := freeSpace(cfg.TargetDir); ok && free < need {
 		return fmt.Errorf(tr("zu wenig Speicherplatz im Zielordner: frei %s, benötigt ca. %s", "not enough space in the target folder: %s free, about %s needed"),
 			human(int64(free)), human(int64(float64(remaining)*0.8)))
 	}
@@ -705,8 +721,17 @@ func (j *Job) run(ctx context.Context, src string, cfg Config) error {
 			}
 		}()
 	}
+	var roomErr error
 loop:
 	for _, f := range todo {
+		if useCloud {
+			if err := j.waitForRoom(ctx, filepath.Dir(sessionDir), sessionDir); err != nil {
+				if ctx.Err() == nil {
+					roomErr = err
+				}
+				break loop
+			}
+		}
 		select {
 		case <-ctx.Done():
 			break loop
@@ -715,6 +740,9 @@ loop:
 	}
 	close(jobs)
 	wg.Wait()
+	if roomErr != nil {
+		return roomErr
+	}
 
 	if ctx.Err() != nil {
 		j.set(func(s *JobStatus) {
@@ -743,7 +771,7 @@ loop:
 		s.Phase = "done"
 		s.Message = tr("Fertig! Alle Aufnahmen sind geprüft und liegen als FLAC auf der Festplatte.", "Done! All recordings are checked and saved as FLAC on the hard drive.")
 		if s.Transfer {
-			s.Message = tr("Fertig! Alle Aufnahmen sind umgewandelt, auf der Festplatte gesichert und zu CoBiS hochgeladen.", "Done! All recordings are converted, saved on the hard drive and uploaded to CoBiS.")
+			s.Message = tr("Fertig! Alle Aufnahmen sind umgewandelt und zu CoBiS hochgeladen.", "Done! All recordings are converted and uploaded to CoBiS.")
 		}
 	})
 	return nil

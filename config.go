@@ -33,6 +33,18 @@ type Session struct {
 	TrDir    string    `json:"transfer_dir,omitempty"` // Ordner der Übertragung im Cloud-Ordner
 	Ack      bool      `json:"quittung_gelesen,omitempty"`
 	Hidden   bool      `json:"ausgeblendet,omitempty"` // in „Bisherige Übertragungen“ weggeklickt
+	Total    int       `json:"dateien,omitempty"`      // Aufnahmen auf der Karte (für die Quittung)
+}
+
+func setSessionTotal(fp string, n int) {
+	cfgMu.Lock()
+	defer cfgMu.Unlock()
+	m := loadSessions()
+	if s, ok := m[fp]; ok && s.Total != n {
+		s.Total = n
+		m[fp] = s
+		writeJSON(filepath.Join(appDir, "sessions.json"), m)
+	}
 }
 
 // Receipt ist die Quittung des Empfängers (quittung.json im Übertragungsordner).
@@ -41,6 +53,50 @@ type Receipt struct {
 	Dateien   int    `json:"dateien"`
 	Station   string `json:"station"`
 	Zeitraum  string `json:"zeitraum"`
+	// ab 0.9.11: alles liegt auf beiden Platten – erst dann dürfen SD-Karte und Festplatte
+	// des Helfers formatiert werden (vorher: angekommen, aber erst eine Kopie)
+	BeidePlatten bool   `json:"beide_platten,omitempty"`
+	Komplett     string `json:"komplett,omitempty"`
+	// Fingerabdruck der Karte (aus status.json): „beide Platten“ gilt nur für genau diese
+	// Übertragung (ein wiederverwendeter Ordner bekommt sonst eine fremde Freigabe)
+	Fingerabdruck string `json:"fingerabdruck,omitempty"`
+}
+
+// receiptBothValid: „beide Platten“ passt zur Übertragung fp (gleiche Karte, mindestens so
+// viele Dateien wie auf der Karte). Die Dateizahl steht in sessions.json, sonst in status.json
+// (dafür muss die Festplatte stecken); ist sie unbekannt, genügt der Fingerabdruck.
+func receiptBothValid(r *Receipt, fp, sessionDir string) bool {
+	if r == nil || !r.BeidePlatten || r.Fingerabdruck == "" || r.Fingerabdruck != fp {
+		return false
+	}
+	cfgMu.Lock()
+	total := loadSessions()[fp].Total
+	cfgMu.Unlock()
+	if total == 0 && sessionDir != "" {
+		var sf statusFile
+		if b, err := os.ReadFile(filepath.Join(sessionDir, "status.json")); err == nil && json.Unmarshal(b, &sf) == nil {
+			total = sf.TotalFiles
+		}
+	}
+	return total == 0 || r.Dateien >= total
+}
+
+// receiptFor: Quittung für die Anzeige. Quittung einer anderen Karte (wiederverwendeter
+// Ordner): keine. Nicht passende Freigabe „beide Platten“: nur „angekommen“.
+func receiptFor(trDir, fp, sessionDir string) *Receipt {
+	r := readReceipt(trDir)
+	if r == nil {
+		return nil
+	}
+	if r.Fingerabdruck != "" && r.Fingerabdruck != fp {
+		return nil
+	}
+	if r.BeidePlatten && !receiptBothValid(r, fp, sessionDir) {
+		c := *r
+		c.BeidePlatten, c.Komplett = false, ""
+		return &c
+	}
+	return r
 }
 
 func readReceipt(trDir string) *Receipt {
@@ -81,7 +137,8 @@ func receipts() []map[string]any {
 		if s.Ack || s.TrDir == "" {
 			continue
 		}
-		if r := readReceipt(s.TrDir); r != nil {
+		// Formatier-Freigabe erst, wenn alles auf beiden Platten liegt
+		if r := receiptFor(s.TrDir, fp, s.Dir); r != nil && r.BeidePlatten {
 			out = append(out, map[string]any{"id": fp, "name": filepath.Base(s.Dir), "quittung": r})
 		}
 	}

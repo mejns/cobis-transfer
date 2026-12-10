@@ -74,7 +74,7 @@ func (e *r2Env) session(n int) {
 		e.names, e.shas, e.sizes = append(e.names, name), append(e.shas, sum), append(e.sizes, int64(len(data)))
 	}
 	os.WriteFile(filepath.Join(dir, "state.jsonl"), []byte(st.String()), 0o644)
-	b, _ := json.Marshal(statusFile{statusMeta: statusMeta{Station: "S10", StationName: "Spiekeroog"}, Phase: "done", TotalFiles: n, LastFile: "19.11.2026 00:15"})
+	b, _ := json.Marshal(statusFile{statusMeta: statusMeta{Station: "S10", StationName: "Spiekeroog", Fingerprint: "fpTest"}, Phase: "done", TotalFiles: n, LastFile: "19.11.2026 00:15"})
 	os.WriteFile(filepath.Join(dir, "status.json"), b, 0o644)
 }
 
@@ -694,5 +694,35 @@ func TestGoneSessionLedgerCountWithSHA(t *testing.T) {
 	s := e.sess()
 	if s.Secured1 != 3 || s.Secured2 != 3 || s.Both != 2 || s.Complete || s.Note != "" {
 		t.Fatalf("Zählung aus Listen: %+v", s)
+	}
+}
+
+// Quittung: erst „angekommen“ (eine Platte), nach dem Abgleich „beide Platten“.
+func TestReceiptBothDisks(t *testing.T) {
+	e := newR2(t)
+	e.session(2)
+	e.serial[e.b] = "" // Platte 2 steckt nicht
+	os.RemoveAll(e.p2)
+	e.scan()
+	read := func() Receipt {
+		var q Receipt
+		b, err := os.ReadFile(filepath.Join(e.cloud, "S10", tKey, "quittung.json"))
+		if err != nil {
+			t.Fatal("keine Quittung")
+		}
+		json.Unmarshal(b, &q)
+		return q
+	}
+	if q := read(); q.Empfangen == "" || q.BeidePlatten {
+		t.Fatalf("erste Quittung: %+v", q)
+	}
+	os.MkdirAll(e.p2, 0o755)
+	e.serial[e.b] = "P2"
+	e.scan()
+	if q := read(); !q.BeidePlatten || q.Komplett == "" || q.Dateien != 2 || q.Fingerabdruck != "fpTest" {
+		t.Fatalf("zweite Quittung: %+v", q)
+	}
+	if s := e.sess(); !s.ReceiptBoth || !s.Complete {
+		t.Fatalf("Sitzung: %+v", s)
 	}
 }

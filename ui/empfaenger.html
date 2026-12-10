@@ -45,6 +45,7 @@
   .sby { display:grid; grid-template-columns:repeat(auto-fill,minmax(210px,1fr)); gap:8px; margin-bottom:14px; }
   .sby .tile { padding:8px 12px; background:#fafcfb; } .sby .th { font-size:13px; }
   .gd { margin-top:6px; font-size:12.5px; } .gd summary { cursor:pointer; color:var(--muted); }
+  .gd.dn { font-size:inherit; margin-top:10px; } .gd.dn summary { font-size:12.5px; }
   .gr { display:grid; grid-template-columns:1.6fr 1fr .8fr .6fr .6fr 1.1fr; gap:6px; padding:3px 0; border-top:1px dashed var(--line); cursor:pointer; }
   .gr span { white-space:nowrap; } .gr .gt { white-space:normal; }
   .gr:hover { background:#f3f7f5; } .gr .gt { color:var(--muted); text-align:right; }
@@ -87,6 +88,8 @@
   .sess:hover { background:#f7faf9; }
   .bar { height:9px; background:#e3e9e6; border-radius:5px; overflow:hidden; margin:3px 0 6px; }
   .bar > div { height:100%; }
+  .cqleg { display:flex; flex-wrap:wrap; gap:4px 14px; font-size:12.5px; color:var(--muted); margin-bottom:4px; }
+  .cqleg i { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:5px; vertical-align:-1px; }
   .b1 > div { background:var(--blue); }
   .b2 > div { background:var(--accent2); }
   .b3 > div { background:#8a6bb8; }
@@ -146,7 +149,8 @@
     <div id="cloudView" class="hidden">
       <div class="cq"><div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:6px">
         <span><span class="big" id="cqUsed"></span> <span class="muted" id="cqOf"></span></span><span class="muted" id="cqTime"></span></div>
-        <div class="bar b1" style="height:10px;margin:8px 0 6px"><div id="cqBar"></div></div>
+        <div class="bar" id="cqBar" style="height:10px;margin:8px 0 6px;display:flex"></div>
+        <div id="cqLeg" class="cqleg"></div>
         <div class="muted" id="cqNote"></div></div>
       <table class="ctab"><thead><tr><th>Übertragung</th><th>Stand</th><th style="text-align:right">Dateien</th><th style="text-align:right">Größe</th><th style="text-align:right">ältestes</th></tr></thead><tbody id="cqRows"></tbody></table>
       <p class="muted" style="margin-top:8px">Nur lesen – hier wird nichts gelöscht. Ralphs Empfänger löscht jede Datei in der Cloud, sobald sie geprüft auf einer Platte liegt. Die kleinen Protokolle bleiben, bis die Übertragung komplett ist.</p>
@@ -342,6 +346,17 @@ function renderConflicts(list){
 function openFolder(p){ api("/api/recv/openfolder",{Path:p}); }
 
 const SNAME = Object.fromEntries(STATIONS);
+// feste Farbe je Station für die Cloud-Ansicht – bewusst ohne Blau/Grün/Violett (die stehen in
+// der Übersicht für „beim Helfer“, „Platte 1“, „Platte 2“)
+const ST_HUE = [0, 48, 330, 22, 58, 350, 12, 315, 38, 340, 28, 52, 6];
+function stColor(code){
+  let i = STATIONS.findIndex(x => x[0] === code);
+  if (i < 0) i = (parseInt(String(code).slice(1)) || 0) + 7;
+  const h = ST_HUE[i % ST_HUE.length], light = Math.floor(i / ST_HUE.length) % 2 ? 68 : 48;
+  return `hsl(${h} 70% ${light}%)`;
+}
+// Schrift auf der Stationsfarbe: dunkel bei hellen/gelben Tönen
+function stInk(code){ const m = /hsl\((\d+) 70% (\d+)%\)/.exec(stColor(code)); return m && (+m[2] > 60 || (+m[1] >= 38 && +m[1] <= 65)) ? "#222" : "#fff"; }
 const d10 = x => (x||"").slice(0,10);
 const hm = iso => { const d = new Date(iso); return isNaN(d) ? "" : d.toLocaleTimeString("de-DE",{hour:"2-digit",minute:"2-digit"}); };
 const dmhm = iso => { const d = new Date(iso); return isNaN(d) ? "" : d.toLocaleDateString("de-DE",{day:"2-digit",month:"2-digit"})+" "+hm(iso); };
@@ -471,8 +486,10 @@ function renderTiles(sessions, evs){
     }
     const states = recent.map(sstate); const worst = states.slice().sort((a,b)=>RANK[a[0]]-RANK[b[0]])[0];
     const open = recent.filter(s => !s.komplett), done = recent.filter(s => s.komplett);
-    const body = open.length > 1 ? groupBlock(open, stamps) + done.map(s => sessBlock(s, stamps[s.key]||{})).join("")
-                                 : recent.map(s => sessBlock(s, stamps[s.key]||{})).join("");
+    // laufende oben; abgeschlossene Zeiträume eingeklappt (ohne laufende: der neueste bleibt sichtbar)
+    const shown = open.length ? open : done.slice(0, 1), folded = open.length ? done : done.slice(1);
+    let body = shown.length > 1 ? groupBlock(shown, stamps) : shown.map(s => sessBlock(s, stamps[s.key]||{})).join("");
+    if (folded.length) body += `<details class="gd dn" data-g="${esc(code)}-fertig"><summary>Abgeschlossene Zeiträume (${folded.length})</summary>${folded.map(s => sessBlock(s, stamps[s.key]||{})).join("")}</details>`;
     tiles.push({rank: RANK[worst[0]], html: `<div class="tile ${worst[0]}"><div class="th"><span class="kz">${esc(code)}</span>${esc(name)}<span class="tg">${esc(worst[1])}</span></div>${body}</div>`});
   });
   tiles.sort((a,b)=>a.rank-b.rank);
@@ -523,7 +540,17 @@ function renderCloud(c, sessions){
   if (!c) { $("cqUsed").textContent = "–"; $("cqOf").textContent = state.beobachter ? "Ralphs Empfänger hat noch keine Cloud-Übersicht gemeldet (ab Version 0.8.8, alle 5 Min)." : "Cloud-Übersicht wird erstellt (alle 5 Min) …"; $("cqRows").innerHTML = ""; return; }
   const p = c.quota ? Math.min(100, 100*c.used/c.quota) : 0;
   $("cqUsed").textContent = fmtBytes(c.used); $("cqOf").textContent = c.quota ? "von " + fmtBytes(c.quota) + (c.tarif ? " (laut Tarif)" : "") + " belegt (" + p.toFixed(0) + " %) · frei " + fmtBytes(Math.max(0,c.quota-c.used)) : "belegt (Gesamtgröße meldet die Cloud nicht)";
-  $("cqBar").style.width = p+"%"; $("cqBar").style.background = p>85 ? "var(--bad)" : p>70 ? "#c98a1a" : "";
+  // Balken je Station eingefärbt (Anteil am Tarif); Rest = Protokolle/System
+  const stOf = it => (sessions.find(s=>s.key===it.key)||{}).station || (/^(S\d+)/.exec(it.key||"")||[])[1] || "?";
+  const perSt = {};
+  (c.items||[]).forEach(it => { const k = stOf(it); perSt[k] = (perSt[k]||0) + (it.bytes||0); });
+  const stKeys = Object.keys(perSt).sort((a,b)=>(parseInt(a.slice(1))||999)-(parseInt(b.slice(1))||999));
+  const scol = stColor;
+  const base = c.quota || c.used || 1, other = Math.max(0, (c.used||0) - stKeys.reduce((a,k)=>a+perSt[k],0));
+  $("cqBar").innerHTML = stKeys.map(k=>`<div title="${esc(k+" "+(SNAME[k]||"")+": "+fmtBytes(perSt[k]))}" style="width:${(100*perSt[k]/base).toFixed(2)}%;background:${scol(k)}"></div>`).join("")
+    + (other ? `<div title="Protokolle/System: ${esc(fmtBytes(other))}" style="width:${(100*other/base).toFixed(2)}%;background:#9aa5a0"></div>` : "");
+  $("cqLeg").innerHTML = stKeys.map(k=>`<span><i style="background:${scol(k)}"></i>${esc(k)}${SNAME[k]?" "+esc(SNAME[k]):""} ${esc(fmtBytes(perSt[k]))}</span>`).join("")
+    + (other ? `<span><i style="background:#9aa5a0"></i>Protokolle/System ${esc(fmtBytes(other))}</span>` : "");
   $("cqTime").textContent = "Stand " + (c.zeit||"");
   $("cqNote").textContent = !c.quota ? "" : p>85 ? "Fast voll – Helfer können bald nicht mehr hochladen. Prüfen, ob eine Platte angeschlossen ist und der Empfänger läuft." :
     p>70 ? "Gut gefüllt – im Blick behalten." : "Genug Platz.";
@@ -536,7 +563,7 @@ function renderCloud(c, sessions){
     return '<span class="chip run">Ralph holt ab</span>'; };
   const ageTxt = iso => { if (!iso) return "–"; const h = (Date.now()-new Date(iso))/36e5; return h<1 ? "< 1 Std" : h<48 ? Math.round(h)+" Std" : Math.round(h/24)+" Tage"; };
   let h = items.map(it => { const s = sk[it.key]||{}; const code = it.station || (it.key||"").split("_")[0];
-    return `<tr><td><span class="kz" style="font-size:11px">${esc(code)}</span> <b>${esc(s.station_name || SNAME[code] || "")}</b><div class="muted" style="font-size:12px">${esc(it.key)}</div></td><td>${stand(it)}</td>
+    return `<tr><td><span class="kz" style="font-size:11px;background:${stColor(code)};color:${stInk(code)}">${esc(code)}</span> <b>${esc(s.station_name || SNAME[code] || "")}</b><div class="muted" style="font-size:12px">${esc(it.key)}</div></td><td>${stand(it)}</td>
       <td class="n">${nf(it.audio)}${it.logs? `<div class="muted" style="font-size:11px">+ ${it.logs} Protokolle</div>`:""}</td><td class="n">${fmtBytes(it.bytes)}</td><td class="n">${ageTxt(it.aelteste)}</td></tr>`; }).join("");
   if (c.system) h += `<tr><td colspan="3" class="muted">Programmdaten (.cobis: Stand, Verlauf)</td><td class="n muted">${fmtBytes(c.system)}</td><td></td></tr>`;
   $("cqRows").innerHTML = h || '<tr><td colspan="5" class="muted">Die Cloud ist leer – alles abgeholt.</td></tr>';
