@@ -89,6 +89,120 @@ type Job struct {
 	meta     statusMeta
 	trStart  time.Time // Beginn des Kopierens in den Übertragungsordner
 	trCopied int64     // in diesem Lauf tatsächlich kopierte Bytes
+	// Leistungsmessung (ab 0.9.9): Zeit, in der mindestens ein Upload lief
+	upActive  int
+	upSince   time.Time
+	upBusy    time.Duration
+	upAudio   int64     // insgesamt hochgeladene FLAC-Bytes der Sitzung (aus dem Upload-Protokoll, dann je fertige Datei)
+	flacFiles int       // Dateien der Sitzung mit FLAC (fortgesetzte + in diesem Lauf fertig)
+	flacB     int64     // deren Bytes
+	upFails   int       // fehlgeschlagene Upload-Versuche
+	convLast  float64   // letztes Umwandlungstempo (MB/s), bleibt nach dem Ende stehen
+	perfLast  time.Time // letzter Eintrag in leistung.jsonl
+	perfFinal bool      // Schlusszeile geschrieben
+}
+
+// perfInfo: Leistung beim Helfer – in status.json für Ralphs Empfänger und den Beobachter,
+// und alle 10 min als Zeile in leistung.jsonl (Verlauf). Zeigt, ob Umwandeln oder Hochladen
+// bremst.
+type perfInfo struct {
+	Zeit      string  `json:"zeit,omitempty"`
+	System    string  `json:"system"`            // z. B. windows/amd64
+	CPUs      int     `json:"cpus"`              // logische Prozessoren
+	Worker    int     `json:"worker"`            // gleichzeitige Umwandlungen
+	ConvMBs   float64 `json:"umwandeln_mb_s"`    // Quelldaten (WAV) je Sekunde
+	UpMBs     float64 `json:"hochladen_mb_s"`    // im Schnitt seit Beginn des Hochladens
+	LineMBs   float64 `json:"leitung_mb_s"`      // Tempo, während tatsächlich hochgeladen wurde
+	UpLoad    float64 `json:"upload_auslastung"` // Anteil der Zeit, in der hochgeladen wurde (0–1)
+	ConvDone  bool    `json:"umwandeln_fertig,omitempty"`
+	Fails     int     `json:"fehlversuche,omitempty"`
+	Waiting   int     `json:"warten_auf_upload"` // umgewandelt, noch nicht hochgeladen
+	WaitBytes int64   `json:"warten_bytes"`
+	Engpass   string  `json:"engpass,omitempty"` // umwandeln | hochladen
+	Phase     string  `json:"phase,omitempty"`
+}
+
+// upBegin/upEnd: Zeit messen, in der mindestens ein Upload läuft.
+func (j *Job) upBegin() {
+	j.mu.Lock()
+	if j.upActive == 0 {
+		j.upSince = time.Now()
+	}
+	j.upActive++
+	j.mu.Unlock()
+}
+
+func (j *Job) upEnd() {
+	j.mu.Lock()
+	if j.upActive > 0 {
+		j.upActive--
+		if j.upActive == 0 && !j.upSince.IsZero() {
+			j.upBusy += time.Since(j.upSince)
+		}
+	}
+	j.mu.Unlock()
+}
+
+// perf: aktuelle Leistungswerte.
+func (j *Job) perf(s JobStatus) *perfInfo {
+	j.mu.Lock()
+	busy := j.upBusy
+	if j.upActive > 0 {
+		busy += time.Since(j.upSince)
+	}
+	copied, audio, fails, conv, trStart := j.trCopied, j.upAudio, j.upFails, j.convLast, j.trStart
+	flacFiles, flacB := j.flacFiles, j.flacB
+	j.mu.Unlock()
+	convDone := s.TotalBytes > 0 && s.DoneBytes >= s.TotalBytes
+	if s.ConvRate > 0 {
+		conv = s.ConvRate
+	}
+	p := &perfInfo{System: runtime.GOOS + "/" + runtime.GOARCH, CPUs: runtime.NumCPU(), Worker: convWorkers(),
+		ConvMBs: round3(conv), UpMBs: round3(s.UpRate), ConvDone: convDone, Fails: fails, Phase: s.Phase}
+	if busy > 10*time.Second && copied > 0 {
+		p.LineMBs = round3(float64(copied) / busy.Seconds() / 1e6)
+	}
+	if !trStart.IsZero() {
+		if el := time.Since(trStart); el > 30*time.Second {
+			p.UpLoad = round3(min(1, busy.Seconds()/el.Seconds()))
+		}
+	}
+	if s.Transfer {
+		// umgewandelt (mit FLAC), aber noch nicht hochgeladen
+		// (beide Seiten zählen die ganze Sitzung, auch bei Fortsetzung)
+		p.Waiting = max(flacFiles-s.TrFiles, 0)
+		p.WaitBytes = max(flacB-audio, 0)
+		// Engpass aus der Auslastung des Hochladens: läuft fast ständig ein Upload und
+		// wächst der Rückstand, bremst das Hochladen; sonst die Umwandlung.
+		switch {
+		case s.Phase != "convert":
+			// angehalten / fertig: nichts bremst gerade
+		case convDone && p.Waiting > 0:
+			p.Engpass = "hochladen"
+		case convDone:
+		case p.UpLoad >= 0.85 && p.Waiting > convWorkers():
+			p.Engpass = "hochladen"
+		case fails > 0 && p.Waiting > convWorkers(): // Netz weg: Versuche scheitern schnell, Auslastung bleibt niedrig
+			p.Engpass = "hochladen"
+		case p.UpLoad > 0:
+			p.Engpass = "umwandeln"
+		}
+	}
+	return p
+}
+
+func round3(f float64) float64 { return float64(int64(f*1000+0.5)) / 1000 }
+
+// convWorkers: gleichzeitige Umwandlungen (ein Prozessor bleibt frei, höchstens 4).
+func convWorkers() int {
+	w := runtime.NumCPU() - 1
+	if w > 4 {
+		w = 4
+	}
+	if w < 1 {
+		w = 1
+	}
+	return w
 }
 
 // statusMeta + JobStatus ergeben status.json im Sitzungsordner – daraus liest
@@ -103,17 +217,18 @@ type statusMeta struct {
 
 type statusFile struct {
 	statusMeta
-	Version    string `json:"version"`
-	Phase      string `json:"phase"`
-	Updated    string `json:"aktualisiert"`
-	TotalFiles int    `json:"dateien_gesamt"`
-	DoneFiles  int    `json:"dateien_fertig"`
-	TotalBytes int64  `json:"wav_bytes_gesamt"`
-	FlacBytes  int64  `json:"flac_bytes"`
-	Repaired   int    `json:"repariert"`
-	Unusable   int    `json:"unbrauchbar"`
-	FirstFile  string `json:"erste_aufnahme,omitempty"`
-	LastFile   string `json:"letzte_aufnahme,omitempty"`
+	Version    string    `json:"version"`
+	Phase      string    `json:"phase"`
+	Updated    string    `json:"aktualisiert"`
+	TotalFiles int       `json:"dateien_gesamt"`
+	DoneFiles  int       `json:"dateien_fertig"`
+	TotalBytes int64     `json:"wav_bytes_gesamt"`
+	FlacBytes  int64     `json:"flac_bytes"`
+	Repaired   int       `json:"repariert"`
+	Unusable   int       `json:"unbrauchbar"`
+	FirstFile  string    `json:"erste_aufnahme,omitempty"`
+	LastFile   string    `json:"letzte_aufnahme,omitempty"`
+	Leistung   *perfInfo `json:"leistung,omitempty"` // ab 0.9.9
 }
 
 func (j *Job) writeStatusFile() {
@@ -124,11 +239,32 @@ func (j *Job) writeStatusFile() {
 	j.mu.Lock()
 	m := j.meta
 	j.mu.Unlock()
+	pf := j.perf(s)
 	writeJSON(filepath.Join(s.SessionDir, "status.json"), statusFile{
 		statusMeta: m, Version: appVersion, Phase: s.Phase, Updated: time.Now().Format(time.RFC3339),
 		TotalFiles: s.TotalFiles, DoneFiles: s.DoneFiles, TotalBytes: s.TotalBytes, FlacBytes: s.FlacBytes,
 		Repaired: s.Repaired, Unusable: s.Unusable, FirstFile: s.FirstFile, LastFile: s.LastFile,
+		Leistung: pf,
 	})
+	// Verlauf der Leistung: alle 10 min eine Zeile (wird mit den Protokollen hochgeladen)
+	j.mu.Lock()
+	ending := s.Phase == "done" || s.Phase == "stopped" || s.Phase == "error"
+	due := (time.Since(j.perfLast) >= 10*time.Minute && !ending && (s.Phase == "convert" || s.Transfer)) ||
+		(ending && !j.perfFinal && !j.perfLast.IsZero())
+	if due {
+		j.perfLast = time.Now()
+		j.perfFinal = ending
+	}
+	j.mu.Unlock()
+	if due {
+		pf.Zeit = time.Now().Format(time.RFC3339)
+		if b, err := json.Marshal(pf); err == nil {
+			if f, err := os.OpenFile(filepath.Join(s.SessionDir, "leistung.jsonl"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644); err == nil {
+				f.Write(append(b, '\n'))
+				f.Close()
+			}
+		}
+	}
 	if s.TrDir != "" { // Lebenszeichen für den Empfänger
 		pushStatus(s.SessionDir, s.TrDir, m.Station, s.Phase != "convert")
 	}
@@ -189,7 +325,12 @@ func (j *Job) estimate(s *JobStatus) {
 		s.ConvEta = 0
 	} else if el := time.Since(j.started).Seconds(); !j.started.IsZero() && el > 5 && j.newBytes > 0 {
 		r := float64(j.newBytes) / el
-		s.ConvRate = r / 1e6
+		if s.Phase == "convert" {
+			s.ConvRate = r / 1e6
+			j.convLast = s.ConvRate
+		} else {
+			s.ConvRate = j.convLast // angehalten: Tempo nicht weiter absinken lassen
+		}
 		s.ConvEta = int64(float64(s.TotalBytes-s.DoneBytes) / r)
 	}
 	if !s.Transfer {
@@ -265,6 +406,13 @@ func (j *Job) Start(source string, cfg Config) error {
 	j.current = map[string]bool{}
 	j.newBytes = 0
 	j.trStart, j.trCopied = time.Time{}, 0
+	// upActive nicht zurücksetzen: ein Upload des vorigen Laufs kann noch laufen
+	j.upBusy, j.upAudio, j.upFails, j.convLast, j.perfFinal = 0, 0, 0, 0, false
+	j.flacFiles, j.flacB = 0, 0
+	j.perfLast = time.Now() // erste Verlaufszeile nach 10 min (vorher sind die Werte leer)
+	if j.upActive > 0 {
+		j.upSince = time.Now()
+	}
 	j.mu.Unlock()
 	go func() {
 		keepAwake(true)
@@ -465,6 +613,10 @@ func (j *Job) run(ctx context.Context, src string, cfg Config) error {
 		}
 		for _, e := range done {
 			s.FlacBytes += e.Bytes
+			if e.Flac != "" {
+				j.flacFiles++
+				j.flacB += e.Bytes
+			}
 			switch e.Status {
 			case "repariert":
 				s.Repaired++
@@ -540,13 +692,7 @@ func (j *Job) run(ctx context.Context, src string, cfg Config) error {
 		stateMu.Unlock()
 	}
 
-	workers := runtime.NumCPU() - 1
-	if workers > 4 {
-		workers = 4
-	}
-	if workers < 1 {
-		workers = 1
-	}
+	workers := convWorkers()
 	jobs := make(chan srcFile)
 	var wg sync.WaitGroup
 	for w := 0; w < workers; w++ {
@@ -628,6 +774,10 @@ func (j *Job) processFile(f srcFile, audioDir, sessionDir string, refFmt *WavFor
 		j.newBytes += rest
 		j.st.DoneFiles++
 		j.st.FlacBytes += e.Bytes
+		if e.Flac != "" {
+			j.flacFiles++
+			j.flacB += e.Bytes
+		}
 		switch e.Status {
 		case "repariert":
 			j.st.Repaired++

@@ -383,6 +383,22 @@ function prow(label, n, tot, cls, extra, doneAt){
   const right = (tot && n>=tot) ? "✓ " + (doneAt ? dmhm(doneAt) : "fertig") : `${p.toFixed(0)} % · ${nf(n)}${extra?" · "+extra:""}`;
   return `<div class="pr"><span>${label}</span><div class="bar ${cls}"><div style="width:${p}%"></div></div><span>${right}</span></div>`;
 }
+// Leistung beim Helfer (ab Sender 0.9.9): Umwandeln / Hochladen / Rückstand / was bremst
+function perfLine(s){
+  const L = s.leistung;
+  if (!L || s.phase_helfer==="done") return "";
+  const sp = v => { v = Number(v)||0; if (v <= 0) return "–"; return v < 0.9995 ? Math.round(v*1000).toLocaleString("de-DE") + " kB/s" : v.toLocaleString("de-DE",{maximumFractionDigits:2}) + " MB/s"; };
+  let t = "Beim Helfer: Umwandeln " + (L.umwandeln_fertig ? "fertig" + (L.umwandeln_mb_s ? " (zuletzt " + sp(L.umwandeln_mb_s) + ")" : "") : sp(L.umwandeln_mb_s));
+  t += " · Hochladen " + sp(L.hochladen_mb_s);
+  if (L.leitung_mb_s) t += " (beim Hochladen " + sp(L.leitung_mb_s) + ", ausgelastet " + Math.round((Number(L.upload_auslastung)||0)*100) + " %)";
+  if (L.warten_auf_upload > 0) t += " · " + nf(L.warten_auf_upload) + " Dateien (" + fmtBytes(L.warten_bytes||0) + ") warten auf Upload";
+  if (L.fehlversuche > 0) t += " · " + nf(L.fehlversuche) + " Upload-Fehlversuche";
+  if (L.engpass && s.phase_helfer==="convert") t += " · bremst: " + (L.engpass==="hochladen" ? "Hochladen" : "Umwandeln");
+  t += " · " + (L.system||"") + ", " + (Number(L.cpus)||"?") + " Kerne";
+  const age = s.aktualisiert_helfer ? (Date.now() - new Date(s.aktualisiert_helfer)) / 6e4 : 0;
+  if (age > 60) t += " (Stand " + ago(s.aktualisiert_helfer) + ")";
+  return t;
+}
 function sessBlock(s, st){
   const tot = s.dateien_gesamt||0, up = s.hochgeladen || s.angekommen || 0, [cls] = sstate(s);
   const head = `<div class="sub">Aufnahmen <b style="color:var(--ink)">${esc(d10(s.erste_aufnahme)||"?")} – ${esc(d10(s.letzte_aufnahme)||"?")}</b> · ${nf(tot)} Dateien · ${fmtBytes(s.flac_bytes_gesichert||0)} gesichert${s.helfer? " · "+esc(s.helfer):""}</div>`;
@@ -390,6 +406,8 @@ function sessBlock(s, st){
   let foot = [];
   if (s.aktualisiert_helfer && s.phase_helfer!=="done") foot.push("Helfer meldet sich "+ago(s.aktualisiert_helfer));
   if (s.phase_helfer==="done" && up>=tot) foot.push("Helfer ist fertig");
+  const pl = perfLine(s);
+  if (pl) foot.push(esc(pl));
   foot.push("repariert "+s.repariert+" · unbrauchbar "+s.unbrauchbar);
   let warn = "";
   const [, tag] = sstate(s);
@@ -420,6 +438,8 @@ function groupBlock(list, stamps){
   const foot = [];
   if (busy && fresh) foot.push("Helfer meldet sich "+ago(fresh));
   if (!busy && up>=tot) foot.push("Helfer ist fertig");
+  const newest = list.filter(s=>s.leistung && s.phase_helfer!=="done").sort((a,b)=>(a.aktualisiert_helfer||"").localeCompare(b.aktualisiert_helfer||"")).pop();
+  if (newest) foot.push(esc(perfLine(newest)));
   foot.push("repariert "+sum(s=>s.repariert)+" · unbrauchbar "+sum(s=>s.unbrauchbar));
   const rows = list.slice().sort((a,b)=>bySk(a.erste_aufnahme, b.erste_aufnahme)).map(s => {
     const t = s.dateien_gesamt||0, u = s.hochgeladen||s.angekommen||0, [, tag] = sstate(s);

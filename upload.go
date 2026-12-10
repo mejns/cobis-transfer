@@ -95,6 +95,9 @@ func pushStatus(sessionDir, trDir, station string, force bool) {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
 		pushSmall(ctx, rm, sessionDir, name, "status.json")
+		if force { // Ende/Halt: Schlusszeile des Leistungsverlaufs mitschicken (Unverändertes wird übersprungen)
+			pushSmall(ctx, rm, sessionDir, name, "leistung.jsonl")
+		}
 	}()
 }
 
@@ -120,7 +123,7 @@ func (j *Job) upload(ctx context.Context, sessionDir string, final bool) error {
 	}
 	name := filepath.Base(sessionDir)
 	// Protokoll zuerst, damit der Empfänger sofort weiß, was kommt.
-	for _, f := range []string{"state.jsonl", "status.json"} {
+	for _, f := range []string{"state.jsonl", "status.json", "leistung.jsonl"} {
 		if err := pushSmall(ctx, rm, sessionDir, name, f); err != nil {
 			j.note("Cloud: " + err.Error())
 			return err
@@ -150,6 +153,9 @@ func (j *Job) upload(ctx context.Context, sessionDir string, final bool) error {
 		}
 		todo = append(todo, item{rel, e.Bytes})
 	}
+	j.mu.Lock()
+	j.upAudio = doneB // laut Upload-Protokoll schon oben
+	j.mu.Unlock()
 	// Logs und defekte Originale (klein, einmalig)
 	for _, sub := range []string{"logs", "defekt"} {
 		root := filepath.Join(sessionDir, sub)
@@ -188,8 +194,11 @@ func (j *Job) upload(ctx context.Context, sessionDir string, final bool) error {
 					if ctx.Err() != nil {
 						return
 					}
+					j.upBegin()
+					var sent int64
 					err = rm.Put(ctx, path.Join(name, it.rel), filepath.Join(sessionDir, filepath.FromSlash(it.rel)), func(n int64) {
 						j.mu.Lock()
+						sent += n
 						if j.trStart.IsZero() {
 							j.trStart = time.Now()
 						}
@@ -197,6 +206,17 @@ func (j *Job) upload(ctx context.Context, sessionDir string, final bool) error {
 						j.st.TrBytes += n
 						j.mu.Unlock()
 					})
+					j.upEnd()
+					if err != nil {
+						j.mu.Lock()
+						if ctx.Err() == nil {
+							j.upFails++
+						}
+						// abgebrochener Versuch: Bytes nicht als übertragen zählen (die Datei wird neu gesendet)
+						j.trCopied -= sent
+						j.st.TrBytes -= sent
+						j.mu.Unlock()
+					}
 					if err == nil || ctx.Err() != nil {
 						break
 					}
@@ -216,6 +236,7 @@ func (j *Job) upload(ctx context.Context, sessionDir string, final bool) error {
 					if strings.HasPrefix(it.rel, "audio/") {
 						j.mu.Lock()
 						j.st.TrFiles++
+						j.upAudio += it.bytes
 						j.mu.Unlock()
 					}
 				}
@@ -240,7 +261,7 @@ feed:
 		j.note(fmt.Sprintf(tr("Cloud: %d Datei(en) noch nicht hochgeladen – %v. Es wird später erneut versucht.", "Cloud: %d file(s) not uploaded yet – %v. Will try again later."), errCount, firstErr))
 		return firstErr
 	}
-	names := []string{"state.jsonl", "status.json"}
+	names := []string{"state.jsonl", "status.json", "leistung.jsonl"}
 	if final {
 		names = append(names, "manifest.json", "bericht.json", "Bericht.txt")
 	}

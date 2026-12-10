@@ -18,3 +18,5 @@
 cobis-einrichtung.json
 config.json
 *token*
+*.test
+/cobis-transfer

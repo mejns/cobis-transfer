@@ -67,6 +67,7 @@ type RecvSession struct {
 	NoDisk       bool      `json:"keine_platte"`    // keine Platte angeschlossen
 	Folder       string    `json:"ordner"`
 	Notified     bool      `json:"komplett_gemeldet,omitempty"` // „komplett“ schon einmal gemeldet
+	Leistung     *perfInfo `json:"leistung,omitempty"`          // Leistung beim Helfer (ab Sender 0.9.9)
 	Format       int       `json:"format,omitempty"`            // 2 = ab 0.9.8 (gleichwertige Platten)
 }
 
@@ -648,6 +649,7 @@ func (r *Receiver) processSession(ctx context.Context, rm Remote, cs *cloudSessi
 	if st.Station != "" {
 		s.Station, s.StationName, s.Helper, s.Recorder = st.Station, st.StationName, st.Helper, st.Recorder
 		s.FirstFile, s.LastFile, s.HelperPhase, s.HelperUpdate = st.FirstFile, st.LastFile, st.Phase, st.Updated
+		s.Leistung = st.Leistung
 		s.TotalFiles, s.TotalBytes = st.TotalFiles, st.TotalBytes
 	} else if s.Station == "" {
 		s.Station = strings.SplitN(key, "_", 2)[0]
