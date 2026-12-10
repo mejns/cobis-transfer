@@ -643,3 +643,56 @@ func TestNoDeleteInSameLongRun(t *testing.T) {
 		t.Fatal("im nächsten Durchlauf nicht löschbar")
 	}
 }
+
+// Übertragung ist schon aus der Cloud gelöscht (nur auf Platte 1), dann kommt Platte 2:
+// der Abgleich kopiert, und die Anzeige zieht nach (P2, komplett, alter Hinweis weg).
+func TestGoneSessionRecountedAfterReconcile(t *testing.T) {
+	e := newR2(t)
+	e.session(3)
+	e.serial[e.b] = "" // Platte 2 steckt nicht
+	os.RemoveAll(e.p2)
+	e.scan()
+	if _, err := os.Stat(e.cloudAudio(0)); !os.IsNotExist(err) {
+		t.Fatal("nicht aus der Cloud gelöscht")
+	}
+	// Übertragung ganz aus der Cloud entfernt (wie nach dem Aufräumen), alter Hinweis aus 0.9.7
+	os.RemoveAll(filepath.Join(e.cloud, "S10", tKey))
+	e.r.mu.Lock()
+	e.r.sessions[tKey].Note = "Platte 2 nicht angeschlossen – Backup wird nachgeholt, sobald sie da ist"
+	e.r.mu.Unlock()
+	os.MkdirAll(e.p2, 0o755)
+	e.serial[e.b] = "P2"
+	e.scan()
+	for i := range e.names {
+		if !sumMatches(filepath.Join(e.p2, e.rel(i)), e.shas[i]) {
+			t.Fatalf("Datei %d nicht auf Platte 2 abgeglichen", i)
+		}
+	}
+	s := e.sess()
+	if s.Secured1 != 3 || s.Secured2 != 3 || s.Both != 3 || !s.Complete || s.Note != "" {
+		t.Fatalf("Anzeige nicht nachgezogen: %+v", s)
+	}
+}
+
+// Ohne Arbeitsstand: Zählung aus den Plattenlisten, mit Prüfsumme – andere Fassung auf
+// Platte 2 zählt nicht als „auf beiden“.
+func TestGoneSessionLedgerCountWithSHA(t *testing.T) {
+	e := newR2(t)
+	e.session(3)
+	e.scan()
+	os.RemoveAll(filepath.Join(e.cloud, "S10", tKey))
+	os.RemoveAll(filepath.Join(tempRoot(), safeName(tKey)))
+	resetCaches()
+	lines := e.lines(true, true)
+	if err := lines[1].record(tKey, e.names[0], strings.Repeat("0", 64), e.rel(0)); err != nil {
+		t.Fatal(err)
+	}
+	e.r.mu.Lock()
+	e.r.sessions[tKey].Complete, e.r.sessions[tKey].Note = false, "alt"
+	e.r.mu.Unlock()
+	e.r.recountGone(nil, lines)
+	s := e.sess()
+	if s.Secured1 != 3 || s.Secured2 != 3 || s.Both != 2 || s.Complete || s.Note != "" {
+		t.Fatalf("Zählung aus Listen: %+v", s)
+	}
+}

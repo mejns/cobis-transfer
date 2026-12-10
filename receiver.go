@@ -404,6 +404,7 @@ func (r *Receiver) scan(force bool) (more bool) {
 			r.processSession(ctx, rm, cs, lines, mine)
 		}
 	}
+	r.recountGone(sessions, lines)
 	r.cleanupCloud(ctx, rm, sessions, lines, scanStart)
 	r.updateSingles(lines)
 	r.persist()
@@ -795,6 +796,139 @@ func (r *Receiver) processSession(ctx context.Context, rm Remote, cs *cloudSessi
 	}
 	if nowComplete {
 		r.sevent("komplett", s, "Komplett auf beiden Platten", "Vollständig auf beiden Platten gesichert: "+name+" ("+key+")")
+	}
+}
+
+// recountGone: Übertragungen, die nicht mehr in der Cloud liegen (schon gesichert und dort
+// gelöscht), zählt processSession nicht mehr. Damit ihre Anzeige trotzdem nachzieht – vor
+// allem Platte 2 nach dem Abgleich –, werden sie hier aus den Plattenlisten nachgezählt.
+// Nur Zahlen, Hinweis und „komplett“; keine Quittung, keine Ablage.
+func (r *Receiver) recountGone(sessions []*cloudSession, lines [2]*archLine) {
+	inCloud := map[string]bool{}
+	for _, cs := range sessions {
+		inCloud[cs.key] = true
+	}
+	r.mu.Lock()
+	var keys []string
+	for k, s := range r.sessions {
+		if !inCloud[k] && (!s.Complete || s.Note != "") {
+			keys = append(keys, k)
+		}
+	}
+	r.mu.Unlock()
+	sort.Strings(keys)
+	k1 := lines[0].known() && !lines[0].inheritUnknown
+	k2 := lines[1].known() && !lines[1].inheritUnknown
+	for _, key := range keys {
+		var n1, n2, nAny, both, unusable int
+		var has1, has2, exact bool
+		// Liegt der Arbeitsstand der Übertragung noch vor: genau wie processSession zählen
+		// (Name + Prüfsumme je Datei). Sonst aus den Plattenlisten.
+		if state := loadStateCached(filepath.Join(tempRoot(), safeName(key), "state.jsonl")); len(state) > 0 {
+			exact = true
+			for _, e := range state {
+				if e.Status == "unbrauchbar" {
+					unusable++
+					continue
+				}
+				if e.Flac == "" || e.Status == "fehler" {
+					continue
+				}
+				on1 := k1 && lines[0].has(key, e.Flac, e.SHA256)
+				on2 := k2 && lines[1].has(key, e.Flac, e.SHA256)
+				if on1 {
+					n1++
+				}
+				if on2 {
+					n2++
+				}
+				if on1 || on2 {
+					nAny++
+				}
+				if on1 && on2 {
+					both++
+				}
+			}
+			has1, has2 = k1, k2
+		} else {
+			var l1, l2 map[string]ledgerEntry
+			if k1 {
+				l1 = lines[0].ledger(key)
+			}
+			if k2 {
+				l2 = lines[1].ledger(key)
+			}
+			audio := func(f string) bool { return !strings.Contains(f, "#") && !strings.HasPrefix(f, "defekt/") }
+			for f, e := range l1 {
+				if !audio(f) {
+					continue
+				}
+				n1++
+				nAny++
+				if holds(l2, f, e.sha) {
+					both++
+				}
+			}
+			for f, e := range l2 {
+				if !audio(f) {
+					continue
+				}
+				n2++
+				if !holds(l1, f, e.sha) {
+					nAny++
+				}
+			}
+			// eine Linie ohne Liste für diese Übertragung (z. B. beim Übernehmen ausgelassen):
+			// ihre Zahl nicht auf 0 setzen
+			has1, has2 = k1 && n1 > 0, k2 && n2 > 0
+		}
+		pending := r.pendingFor(key)
+		r.mu.Lock()
+		s := r.sessions[key]
+		if s == nil {
+			r.mu.Unlock()
+			continue
+		}
+		if !exact {
+			unusable = s.Unusable
+		}
+		clip := func(n int) int {
+			if s.TotalFiles > 0 {
+				return min(n, s.TotalFiles)
+			}
+			return n
+		}
+		if has1 {
+			s.Secured1 = clip(unusable + n1)
+		}
+		if has2 {
+			s.Secured2 = clip(unusable + n2)
+		}
+		if has1 && has2 {
+			s.Both = clip(unusable + both)
+			s.Secured = clip(unusable + nAny)
+		} else {
+			s.Secured = max(s.Secured, s.Secured1, s.Secured2)
+		}
+		s.Both = min(s.Both, s.Secured1, s.Secured2)
+		s.NoDisk = !lines[0].ok && !lines[1].ok
+		// alte Hinweise (z. B. aus früheren Versionen) gelten nicht mehr; „keine Platte“
+		// passt nicht zu einer Übertragung, die schon gesichert und aus der Cloud weg ist
+		s.Note = ""
+		if pending > 0 {
+			s.Note = fmt.Sprintf("Entscheidung nötig: %d gleich benannte Datei(en) mit anderem Inhalt", pending)
+		}
+		nowComplete := false
+		if has1 && has2 && !s.Complete && s.HelperPhase == "done" && s.TotalFiles > 0 && s.Both >= s.TotalFiles && pending == 0 {
+			s.Complete = true
+			nowComplete = !s.Notified
+			s.Notified = true
+		}
+		name := strings.TrimSpace(s.Station + " " + s.StationName)
+		r.mu.Unlock()
+		if nowComplete {
+			r.sevent("komplett", s, "Komplett auf beiden Platten", "Vollständig auf beiden Platten gesichert: "+name+" ("+key+")")
+		}
 	}
 }
 

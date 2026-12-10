@@ -46,6 +46,7 @@
   .sby .tile { padding:8px 12px; background:#fafcfb; } .sby .th { font-size:13px; }
   .gd { margin-top:6px; font-size:12.5px; } .gd summary { cursor:pointer; color:var(--muted); }
   .gr { display:grid; grid-template-columns:1.6fr 1fr .8fr .6fr .6fr 1.1fr; gap:6px; padding:3px 0; border-top:1px dashed var(--line); cursor:pointer; }
+  .gr span { white-space:nowrap; } .gr .gt { white-space:normal; }
   .gr:hover { background:#f3f7f5; } .gr .gt { color:var(--muted); text-align:right; }
   .seg2 { display:inline-flex; border:1px solid rgba(255,255,255,.35); border-radius:9px; overflow:hidden; }
   .seg2 button { border:0; border-radius:0; }
@@ -451,7 +452,7 @@ function groupBlock(list, stamps){
     ${prow("Platte 1", g1, tot, "b2", fmtBytes(b))}
     ${prow("Platte 2", g2, tot, "b3")}
     <div class="ft">${foot.join(" · ")}</div>${warns.map(w=>`<div class="ft w">${esc(w)}</div>`).join("")}
-    <details class="gd"><summary>Zeiträume einzeln (${list.length})</summary>${rows}</details></div>`;
+    <details class="gd" data-g="${esc(list[0].station||"")}"><summary>Zeiträume einzeln (${list.length})</summary>${rows}</details></div>`;
 }
 const RANK = {warn:0, run:1, one:2, ok:3};
 function renderTiles(sessions, evs){
@@ -475,7 +476,10 @@ function renderTiles(sessions, evs){
     tiles.push({rank: RANK[worst[0]], html: `<div class="tile ${worst[0]}"><div class="th"><span class="kz">${esc(code)}</span>${esc(name)}<span class="tg">${esc(worst[1])}</span></div>${body}</div>`});
   });
   tiles.sort((a,b)=>a.rank-b.rank);
+  // aufgeklappte „Zeiträume einzeln“ beim Neuzeichnen (alle paar Sekunden) offen lassen
+  const openG = new Set([...document.querySelectorAll("#stations details.gd[open]")].map(d => d.dataset.g));
   $("stations").innerHTML = tiles.map(t=>t.html).join("");
+  document.querySelectorAll("#stations details.gd").forEach(d => { if (openG.has(d.dataset.g)) d.open = true; });
   $("secData").textContent = tiles.length ? "Übertragungen" : "Übertragungen – gerade keine";
   $("standby").innerHTML = sby.join(""); $("secSby").classList.toggle("hidden", !sby.length);
   $("stations").querySelectorAll(".sess2:not(.grp)").forEach(el => el.onclick = () => el.dataset.p && openFolder(el.dataset.p));
