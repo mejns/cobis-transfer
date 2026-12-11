@@ -120,7 +120,10 @@ func setWartung(station, datum string) error {
 	if !reStation.MatchString(station) {
 		return fmt.Errorf("unbekannte Station")
 	}
-	if datum != "" {
+	if datum == "" { // eingetragene Wartungstage sind festgesetzt (11.12. mit Jonas): kein Löschen
+		return fmt.Errorf("Eingetragene Wartungstage sind festgesetzt")
+	}
+	{
 		if _, err := time.Parse("2006-01-02", datum); !reDatum.MatchString(datum) || err != nil {
 			return fmt.Errorf("Datum bitte als TT.MM.JJJJ")
 		}
@@ -159,11 +162,10 @@ func setWartung(station, datum string) error {
 	if m == nil {
 		m = map[string]Wartung{}
 	}
-	if datum == "" {
-		delete(m, station)
-	} else {
-		m[station] = Wartung{Datum: datum, Von: hostName(), Zeit: time.Now().Format(time.RFC3339)}
+	if old, ok := m[station]; ok && old.Datum != "" { // nur einmal eintragen: festgesetzte Tage bleiben
+		return fmt.Errorf("Für %s ist schon ein Wartungstag eingetragen (%s)", station, old.Datum)
 	}
+	m[station] = Wartung{Datum: datum, Von: hostName(), Zeit: time.Now().Format(time.RFC3339)}
 	out, _ := json.MarshalIndent(m, "", "  ")
 	if err := putAtomic(ctx, rm, wartungPath, out); err != nil {
 		return err

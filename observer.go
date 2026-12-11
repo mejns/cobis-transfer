@@ -262,6 +262,7 @@ func (r *Receiver) observeOnce() {
 			}
 			if st.Phase != "" {
 				s.HelperPhase, s.HelperUpdate = st.Phase, st.Updated
+				s.HelperVer = st.Version
 				s.Helper, s.Recorder = st.Helper, st.Recorder
 				if st.TotalFiles > 0 {
 					s.TotalFiles = st.TotalFiles

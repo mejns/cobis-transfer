@@ -188,9 +188,10 @@ function start(cv, opts){
     if (k.quota>0) quota=k.quota;
     const seen=new Set();
     for(const x of (k.stationen||[])){ const c=String(x.station||""); if(!c) continue; seen.add(c);
-      const s=stByCode(c)||extraStation(c); s.up=x.hoch_mb_s>0?Math.min(x.hoch_mb_s,100):0; s.tgt=(x.bytes||0)/1e9;
+      const s=stByCode(c)||extraStation(c); s.unk = x.hoch_mb_s>0 && x.hoch_mb_s<0.002;   // alter Sender: lädt, Tempo unbekannt (Merkwert 0,001)
+      s.up = s.unk ? 1.2 : x.hoch_mb_s>0 ? Math.min(x.hoch_mb_s,100) : 0; s.tgt=(x.bytes||0)/1e9;
       if(s.first===undefined){ s.first=true; s.gb=s.tgt; } }
-    for(const s of ST) if(!seen.has(s.c)){ s.up=0; s.tgt=0; }
+    for(const s of ST) if(!seen.has(s.c)){ s.up=0; s.unk=false; s.tgt=0; }
     if (k.ort && k.ort.name) RECV.ort=k.ort.name;
     RECV.on=!!k.laedt; RECV.mb=k.laden_mb_s>0?Math.min(k.laden_mb_s,200):0; RECV.known=RECV.mb>0;
     if(RECV.on && !RECV.mb) RECV.mbAnim=2; else RECV.mbAnim=RECV.mb;
@@ -440,7 +441,7 @@ function start(cv, opts){
       if (hover && !list.some(o=>o.s===hover)){ const o=pts.find(q=>q.s===hover); if(o) list.push(o); }   // Name unter der Maus hinten anhängen (Zeile springt nicht)
       if (!LY.bg){ ctx.strokeStyle="rgba(120,170,255,0.14)"; ctx.lineWidth=1; ctx.beginPath(); ctx.moveTo(fr.x+12,fr.y+fr.h-LEGH-4); ctx.lineTo(fr.x+fr.w-12,fr.y+fr.h-LEGH-4); ctx.stroke(); }
       ctx.font="12px system-ui,sans-serif";
-      const txt=(s,short)=>{ const act=s.on&&s.up>0, own=eigene.has(s.c), sp=act?nf(s.up,1)+" MB/s":(own&&s.gb>0?TR("fertig","done"):"");
+      const txt=(s,short)=>{ const act=s.on&&s.up>0, own=eigene.has(s.c), sp=act?(s.unk?TR("lädt","uploading"):nf(s.up,1)+" MB/s"):(own&&s.gb>0?TR("fertig","done"):"");
         return (opts.namesOnly ? s.n : short ? s.c : s.c+" "+s.n)+(own?(short?TR(" (deine)"," (yours)"):TR(" (deine Station)"," (your station)")):"")+(sp?" · "+sp:""); };
       const width=t=>ctx.measureText(t).width+12+18;   // Punkt + Abstand
       const mk=sh=>list.map(o=>{ const t=txt(o.s,sh); return {o,t,w:width(t)}; });   // Breite einmal messen

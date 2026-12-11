@@ -132,10 +132,20 @@ var (
 	karteSDat  *Karte                // Sender: gelesene Karte
 )
 
+// upUnknown: Merkwert für „lädt hoch, Tempo unbekannt“ (alter Sender ohne Leistungsmessung);
+// die Oberfläche zeigt dann kein Tempo an
+const upUnknown = 0.001
+
 // upFromStatus: lädt die Übertragung gerade hoch? (frisch gemeldet, Phase läuft, Tempo > 0)
 func upFromStatus(st statusFile, now time.Time) (float64, time.Time) {
 	t, err := time.Parse(time.RFC3339, st.Updated)
-	if err != nil || st.Leistung == nil || st.Phase != "convert" {
+	if err != nil || st.Phase != "convert" {
+		return 0, t
+	}
+	if st.Leistung == nil { // Sender vor 0.9.9 meldet kein Tempo: arbeitet er gerade, „lädt, Tempo unbekannt“
+		if d := now.Sub(t); d <= 10*time.Minute && d >= -10*time.Minute {
+			return upUnknown, t
+		}
 		return 0, t
 	}
 	if now.Sub(t) > 3*time.Minute || now.Sub(t) < -10*time.Minute {
@@ -161,7 +171,11 @@ func noteStatus(st statusFile, key string, now time.Time) {
 	karteMu.Lock()
 	defer karteMu.Unlock()
 	old, ok := liveUp[stn]
-	if ok && mbs == 0 && old.mbs > 0 && now.Sub(old.updated) < 3*time.Minute {
+	lim := 3 * time.Minute
+	if old.mbs == upUnknown {
+		lim = 10 * time.Minute
+	}
+	if ok && mbs == 0 && old.mbs > 0 && now.Sub(old.updated) < lim {
 		return // andere Übertragung derselben Station lädt gerade: nicht mit 0 überschreiben
 	}
 	if !ok || t.After(old.updated) || mbs > 0 && old.mbs == 0 {
@@ -214,6 +228,11 @@ func (r *Receiver) buildKarte(now time.Time) *Karte {
 	r.mu.Lock()
 	ci := r.cloud
 	busy := r.busy
+	var ralph *RalphInfo
+	if r.ralph != nil {
+		rc := *r.ralph
+		ralph = &rc
+	}
 	r.mu.Unlock()
 	if ci != nil {
 		for _, it := range ci.Items {
@@ -223,7 +242,11 @@ func (r *Receiver) buildKarte(now time.Time) *Karte {
 	}
 	karteMu.Lock()
 	for s, u := range liveUp {
-		if u.mbs > 0 && now.Sub(u.updated) <= 3*time.Minute {
+		lim := 3 * time.Minute
+		if u.mbs == upUnknown { // alter Sender meldet seltener
+			lim = 10 * time.Minute
+		}
+		if u.mbs > 0 && now.Sub(u.updated) <= lim {
 			get(s).UpMBs = u.mbs
 		}
 	}
@@ -232,6 +255,13 @@ func (r *Receiver) buildKarte(now time.Time) *Karte {
 	if observer || !lockActive() {
 		// Anzeige auf einem Rechner, der nicht lädt: Ort und Tempo des aktiven Empfängers
 		k.Laedt, k.DlMBs = false, 0
+		// Empfänger vor 0.9.12 legt keine Karte ab: dann wenigstens aus seiner Meldung, ob er gerade lädt
+		// (Tempo unbekannt); die Meldung kommt alle 5 min
+		if observer && ralph != nil && strings.HasPrefix(ralph.Busy, "Lade ") {
+			if t, err := time.Parse(time.RFC3339, ralph.Zeit); err == nil && now.Sub(t) < 11*time.Minute { // zwei Meldeabstände
+				k.Laedt = true
+			}
+		}
 		if fern != nil {
 			k.Ort, k.Rechner = fern.Ort, fern.Rechner
 			if t, err := time.Parse(time.RFC3339, fern.Zeit); err == nil && now.Sub(t) < karteMaxAlter {

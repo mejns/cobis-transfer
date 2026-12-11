@@ -31,8 +31,8 @@ func TestUpFromStatus(t *testing.T) {
 	}
 	st.Phase = "convert"
 	st.Leistung = nil
-	if v, _ := upFromStatus(st, now); v != 0 {
-		t.Errorf("ohne Leistung (alter Sender) muss 0 sein: %v", v)
+	if v, _ := upFromStatus(st, now); v != upUnknown {
+		t.Errorf("ohne Leistung (alter Sender): lädt, Tempo unbekannt – %v", v)
 	}
 }
 
@@ -69,5 +69,21 @@ func TestNoteKarteRels(t *testing.T) {
 	defer karteMu.Unlock()
 	if len(karteTops) != 2 || karteTops[0] != "S10" || karteTops[1] != "S4" {
 		t.Errorf("Unterkonten: %v", karteTops)
+	}
+}
+
+func TestUpUnknownOldSender(t *testing.T) {
+	now := time.Now()
+	st := statusFile{Phase: "convert", Updated: now.Add(-4 * time.Minute).Format(time.RFC3339)}
+	if mbs, _ := upFromStatus(st, now); mbs != upUnknown {
+		t.Fatalf("alter Sender: %v", mbs)
+	}
+	st.Updated = now.Add(-20 * time.Minute).Format(time.RFC3339)
+	if mbs, _ := upFromStatus(st, now); mbs != 0 {
+		t.Fatalf("alter Stand: %v", mbs)
+	}
+	st.Phase, st.Updated = "done", now.Format(time.RFC3339)
+	if mbs, _ := upFromStatus(st, now); mbs != 0 {
+		t.Fatalf("fertig: %v", mbs)
 	}
 }

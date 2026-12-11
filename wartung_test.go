@@ -24,27 +24,30 @@ func TestWartungSeedAndSet(t *testing.T) {
 	if w := wartungSnapshot()["S4"]; w.Datum != "2026-11-26" {
 		t.Fatalf("Übernahme: %+v", wartungSnapshot())
 	}
-	if err := setWartung("S4", "2026-12-01"); err != nil {
+	if err := setWartung("S4", "2026-12-01"); err == nil {
+		t.Fatal("festgesetzten Wartungstag überschrieben")
+	}
+	if err := setWartung("S12", "2026-12-01"); err != nil {
 		t.Fatal(err)
 	}
 	if err := setWartung("S2", "2099-01-01"); err == nil {
 		t.Fatal("Zukunftsdatum angenommen")
 	}
-	if err := setWartung("S5", ""); err != nil {
-		t.Fatal(err)
+	if err := setWartung("S5", ""); err == nil {
+		t.Fatal("festgesetzten Wartungstag gelöscht")
 	}
 	var m map[string]Wartung
 	b, _ := os.ReadFile(filepath.Join(cloud, ".cobis", "wartung.json"))
 	json.Unmarshal(b, &m)
-	if m["S4"].Datum != "2026-12-01" || m["S1"].Datum != "2026-10-30" {
+	if m["S4"].Datum != "2026-11-26" || m["S12"].Datum != "2026-12-01" || m["S1"].Datum != "2026-10-30" {
 		t.Fatalf("Cloud: %+v", m)
 	}
-	if _, ok := m["S5"]; ok {
-		t.Fatal("S5 nicht entfernt")
+	if m["S5"].Datum == "" {
+		t.Fatal("S5 entfernt")
 	}
 	// erneutes Lesen überschreibt nicht mit der Übernahme
 	refreshWartung(context.Background(), rm)
-	if wartungSnapshot()["S4"].Datum != "2026-12-01" {
+	if wartungSnapshot()["S12"].Datum != "2026-12-01" {
 		t.Fatal("Eintrag überschrieben")
 	}
 }

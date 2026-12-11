@@ -35,7 +35,7 @@ button.primary:hover { background:var(--accent2); }
 .tile.run { border-color:#24456e; } .tile.warn { border-color:#6b4b1c; } .tile.ok { border-color:#1d5b4c; } .tile.one { border-color:#46602a; }
 .tg { background:#18233a; color:var(--muted); }
 .run .tg { background:#14294a; color:var(--blue); } .warn .tg { background:#3a2a12; color:var(--warn); } .ok .tg { background:#0f3329; color:var(--accent2); }
-.ft.wt.warn { color:var(--warn); }
+.wt.warn .ft, .ft.wt.warn { color:var(--warn); }
 #wartSum { background:#33260f; color:#f2c27c; }
 #bkBanner[data-s=gelb] { background:#33260f; color:#f2c27c; } #bkBanner[data-s=rot] { background:#3a1715; color:#ffb3ad; } #bkBanner[data-s=grau] { background:#18233a; color:var(--ink); }
 #offline { background:#3a1715 !important; color:#ffb3ad !important; }

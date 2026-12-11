@@ -39,8 +39,11 @@
   .pr { display:grid; grid-template-columns:96px minmax(0,1fr) 150px; gap:10px; align-items:center; font-size:12px; color:var(--muted); margin:4px 0; }
   .pr .bar { margin:0; height:8px; } .pr span:last-child { text-align:right; }
   .ft { font-size:12px; color:var(--muted); margin-top:6px; }
-  .ft.w { color:var(--warn); }
-  .ft.wt.warn { color:#b86e00; font-weight:600; } .ft.wt.bad { color:var(--bad); font-weight:600; }
+  .ft.w, .ft .w { color:var(--warn); }
+  details.more { margin-top:6px; } details.more > summary.ft { margin-top:0; list-style:none; } details.more > summary.ft::-webkit-details-marker { display:none; }
+  details.more > summary.ft::after { content:" ▸"; opacity:.6; } details.more[open] > summary.ft::after { content:" ▾"; }
+  details.more > div.ft { margin-top:3px; padding-left:8px; border-left:2px solid var(--line); }
+  .wt.warn .ft, .ft.wt.warn { color:#b86e00; font-weight:600; } .wt.bad .ft, .ft.wt.bad { color:var(--bad); font-weight:600; } .wt details.more > div.ft { font-weight:400; }
   .wed { text-decoration:none; margin-left:4px; color:var(--muted); }
   #bkBanner[data-s=rot] { background:#fdecea; color:#b3261e; } #bkBanner[data-s=gelb] { background:#fbecd2; color:#8a5200; } #bkBanner[data-s=grau] { background:#eef2f0; color:var(--ink); }
   #wartSum { margin:-4px 0 12px; border-radius:8px; padding:8px 12px; font-size:14px; background:#fbecd2; color:#8a5200; }
@@ -427,15 +430,33 @@ function perfLine(s){
   if (age > 60) t += " (Stand " + ago(s.aktualisiert_helfer) + ")";
   return t;
 }
+// Schlagwörter statt Fließtext; die Erklärung steht aufklappbar darunter (details.more)
+function perfShort(s){
+  const L = s.leistung; if (!L || s.phase_helfer==="done") return [];
+  const sp = v => { v = Number(v)||0; if (v <= 0) return "–"; return v < 0.9995 ? Math.round(v*1000).toLocaleString("de-DE") + " kB/s" : v.toLocaleString("de-DE",{maximumFractionDigits:1}) + " MB/s"; };
+  const k = [];
+  if (Number(L.hochladen_mb_s) > 0) k.push("↑ " + sp(L.hochladen_mb_s));
+  k.push(L.umwandeln_fertig ? "Umwandeln ✓" : "Umwandeln " + sp(L.umwandeln_mb_s));
+  if (L.warten_auf_upload > 0) k.push(nf(L.warten_auf_upload) + " warten");
+  if (L.fehlversuche > 0) k.push("⚠ " + nf(L.fehlversuche) + " Fehlversuche");
+  if (L.engpass && s.phase_helfer==="convert") k.push("bremst: " + (L.engpass==="hochladen" ? "Hochladen" : "Umwandeln"));
+  return k;
+}
+function more(g, keys, text){   // Schlagwortzeile, aufklappbar zur Erklärung
+  if (!text) return keys ? `<div class="ft">${keys}</div>` : "";
+  return `<details class="gd more" data-g="${esc(g)}"><summary class="ft">${keys}</summary><div class="ft">${text}</div></details>`;
+}
 function sessBlock(s, st){
   const tot = s.dateien_gesamt||0, up = s.hochgeladen || s.angekommen || 0, [cls] = sstate(s);
   const head = `<div class="sub">Aufnahmen <b style="color:var(--ink)">${esc(d10(s.erste_aufnahme)||"?")} – ${esc(d10(s.letzte_aufnahme)||"?")}</b> · ${nf(tot)} Dateien · ${fmtBytes(s.flac_bytes_gesichert||0)} gesichert${s.helfer? " · "+esc(s.helfer):""}</div>`;
-  if (cls === "ok") return `<div class="sess2" data-p="${esc(s.ordner||"")}" title="Ordner öffnen">${head}<div class="ft">Platte 1 ✓ · Platte 2 ✓ ${st.p2?dmhm(st.p2):""} · Quittung gesendet ${st.p1?dmhm(st.p1):""} · in der Cloud gelöscht</div></div>`;
-  let foot = [];
-  if (s.aktualisiert_helfer && s.phase_helfer!=="done") foot.push("Helfer meldet sich "+ago(s.aktualisiert_helfer));
-  if (s.phase_helfer==="done" && up>=tot) foot.push("Helfer ist fertig");
+  if (cls === "ok") return `<div class="sess2" data-p="${esc(s.ordner||"")}" title="Ordner öffnen">${head}${more(s.key+"-ok", "Platte 1 ✓ · Platte 2 ✓ · Quittung ✓", "Auf Platte 2 seit " + (st.p2?dmhm(st.p2):"?") + " · Quittung gesendet " + (st.p1?dmhm(st.p1):"?") + " · in der Cloud gelöscht")}</div>`;
+  const keys = [], foot = [];
+  if (s.aktualisiert_helfer && s.phase_helfer!=="done") { keys.push("● " + ago(s.aktualisiert_helfer)); foot.push("Helfer meldet sich "+ago(s.aktualisiert_helfer)+(s.version_helfer ? " · Sender "+esc(s.version_helfer) : "")); }
+  if (s.phase_helfer==="done" && up>=tot) { keys.push("Helfer fertig"); foot.push("Helfer ist fertig"); }
+  keys.push(...perfShort(s).map(esc));
   const pl = perfLine(s);
   if (pl) foot.push(esc(pl));
+  if (s.unbrauchbar > 0) keys.push("⚠ " + nf(s.unbrauchbar) + " unbrauchbar");
   foot.push("repariert "+s.repariert+" · unbrauchbar "+s.unbrauchbar);
   let warn = "";
   const [, tag] = sstate(s);
@@ -448,7 +469,7 @@ function sessBlock(s, st){
     ${prow("beim Helfer", up, tot, "b1")}
     ${prow("Platte 1", s.gesichert1||0, tot, "b2", fmtBytes(s.flac_bytes_gesichert||0))}
     ${prow("Platte 2", s.gesichert2||0, tot, "b3", "")}
-    <div class="ft">${foot.join(" · ")}</div>${warn? `<div class="ft w">${esc(warn)}</div>`:""}</div>`;
+    ${more(s.key+"-info", keys.join(" · ") || "Details", foot.join(" · "))}${warn? more(s.key+"-warn", `<span class="w">⚠ ${esc(tag)}</span>`, esc(warn)) : ""}</div>`;
 }
 // Mehrere offene Übertragungen einer Station (z. B. monatsweise hochgeladen): eine
 // gemeinsame Übersicht mit Gesamtfortschritt, die Zeiträume aufklappbar darunter.
@@ -463,11 +484,12 @@ function groupBlock(list, stamps){
   const warns = [...new Set(list.map(s => { const [,tag] = sstate(s); return tag==="gesichert (1 Kopie)" ? "Teils erst auf einer Platte – die zweite Kopie entsteht beim Abgleich, sobald beide Platten stecken." : tag==="keine Platte" ? "Platte 1 oder Platte 2 anschließen – sonst kann nichts gesichert werden." : tag==="Helfer pausiert" ? "Der Helfer hat sich seit über einer Stunde nicht gemeldet (Rechner aus?). Es geht weiter, sobald er wieder läuft." : ""; }).concat(list.map(s=>s.hinweis||"")).filter(Boolean))];
   const fresh = list.map(s=>s.aktualisiert_helfer||"").filter(Boolean).sort().pop();
   const busy = list.some(s => s.phase_helfer && s.phase_helfer!=="done");
-  const foot = [];
-  if (busy && fresh) foot.push("Helfer meldet sich "+ago(fresh));
-  if (!busy && up>=tot) foot.push("Helfer ist fertig");
+  const foot = [], keys = [];
+  if (busy && fresh) { keys.push("● " + ago(fresh)); foot.push("Helfer meldet sich "+ago(fresh)); }
+  if (!busy && up>=tot) { keys.push("Helfer fertig"); foot.push("Helfer ist fertig"); }
   const newest = list.filter(s=>s.leistung && s.phase_helfer!=="done").sort((a,b)=>(a.aktualisiert_helfer||"").localeCompare(b.aktualisiert_helfer||"")).pop();
-  if (newest) foot.push(esc(perfLine(newest)));
+  if (newest) { keys.push(...perfShort(newest).map(esc)); foot.push(esc(perfLine(newest)) + (newest.version_helfer ? " · Sender " + esc(newest.version_helfer) : "")); }
+  const unb = sum(s=>s.unbrauchbar); if (unb > 0) keys.push("⚠ " + nf(unb) + " unbrauchbar");
   foot.push("repariert "+sum(s=>s.repariert)+" · unbrauchbar "+sum(s=>s.unbrauchbar));
   const rows = list.slice().sort((a,b)=>bySk(a.erste_aufnahme, b.erste_aufnahme)).map(s => {
     const t = s.dateien_gesamt||0, u = s.hochgeladen||s.angekommen||0, [, tag] = sstate(s);
@@ -478,7 +500,7 @@ function groupBlock(list, stamps){
     ${prow("beim Helfer", up, tot, "b1")}
     ${prow("Platte 1", g1, tot, "b2", fmtBytes(b))}
     ${prow("Platte 2", g2, tot, "b3")}
-    <div class="ft">${foot.join(" · ")}</div>${warns.map(w=>`<div class="ft w">${esc(w)}</div>`).join("")}
+    ${more((list[0].station||"")+"-ginfo", keys.join(" · ") || "Details", foot.join(" · "))}${warns.length ? more((list[0].station||"")+"-gwarn", `<span class="w">⚠ Hinweis${warns.length>1?"e ("+warns.length+")":""}</span>`, warns.map(esc).join("<br>")) : ""}
     <details class="gd" data-g="${esc(list[0].station||"")}"><summary>Zeiträume einzeln (${list.length})</summary>${rows}</details></div>`;
 }
 // ---- Wartung (alle 6 Monate) ----
@@ -501,7 +523,7 @@ function wartungInfo(code, list){
   const man = (state.wartung||{})[code];
   let newest = null, tLast = null;
   (list||[]).forEach(s => { const t = pDE(s.letzte_aufnahme); if (t && (!tLast || t > tLast)) { tLast = t; newest = s; } });
-  let m = null, src = "", ausfall = "";
+  let m = null, src = "", ausfall = "", ausfallKurz = "";
   let note = "";
   if (newest) {
     // Einlesen der Karte: frühestes Einlesen einer Übertragung der Station nach der letzten
@@ -513,8 +535,10 @@ function wartungInfo(code, list){
     else {
       m = new Date(tSend - 2*864e5); src = "geschätzt";
       if (gap > 14) {
+        ausfallKurz = Math.round(gap) + " Tage Lücke";
         ausfall = "Letzte Aufnahme " + fD(tLast) + ", Karte erst " + Math.round(gap) + " Tage später eingelesen – Rekorder ausgefallen oder Altbestand?";
         const v = newest.akku_letzte, vm = newest.akku_max;
+        if (v && vm && v / (vm > 6 ? 2 : 1) < 3.45) ausfallKurz += " · Akku leer?";
         if (v && vm) ausfall += " · Akku zuletzt " + volt(v) + (v / (vm > 6 ? 2 : 1) < 3.45 ? " – leer?" : "") + " (laut Rekorder-Log, ungeprüft)";
       }
     }
@@ -528,16 +552,17 @@ function wartungInfo(code, list){
   }
   if (!m) return null;
   const next = addMon(m, WARTUNG_MON), days = Math.round((dayStart(next) - dayStart(new Date())) / 864e5);
-  return {m, src, next, days, ausfall, note};
+  return {m, src, next, days, ausfall, ausfallKurz, note};
 }
 function wartungLine(code, list){
   const w = wartungInfo(code, list);
-  const ed = /^S\d+$/.test(code) ? `<a href="#" class="wed" data-st="${esc(code)}" title="Wartungstag eintragen">✎</a>` : "";
+  const fest = !!(((state.wartung||{})[code]||{}).datum);   // eingetragene Tage sind festgesetzt: nur einmal eintragen
+  const ed = /^S\d+$/.test(code) && !fest ? `<a href="#" class="wed" data-st="${esc(code)}" title="Wartungstag eintragen (nur einmal möglich)">✎</a>` : "";
   if (!w) return `<div class="ft wt">Wartung: unbekannt ${ed}</div>`;
   const cls = w.days < 0 ? "bad" : w.days <= 30 ? "warn" : "";
   const due = w.days < 0 ? "überfällig seit " + (-w.days) + " Tagen" : "in " + w.days + " Tagen";
-  return `<div class="ft wt ${cls}">Letzte Wartung ${fD(w.m)} (${esc(w.src)}${w.note ? "; " + esc(w.note) : ""}) · nächste fällig ${fD(w.next)} (${due}) ${ed}</div>`
-    + (w.ausfall ? `<div class="ft w">${esc(w.ausfall)}</div>` : "");
+  return `<div class="wt ${cls}">${more(code+"-wart", `🔧 Wartung ${fD(w.m)} · fällig ${fD(w.next)} ${ed}`, `Letzte Wartung ${fD(w.m)} (${esc(w.src)}${w.note ? "; " + esc(w.note) : ""}) · nächste fällig ${fD(w.next)} (${due})`)}</div>`
+    + (w.ausfall ? more(code+"-ausf", `<span class="w">⚠ ${esc(w.ausfallKurz)}</span>`, esc(w.ausfall)) : "");
 }
 function renderWartSum(byStation){
   const codes = new Set([...Object.keys(byStation), ...Object.keys(state.wartung||{})]);
@@ -551,8 +576,9 @@ document.addEventListener("click", async ev => {
   const a = ev.target.closest && ev.target.closest(".wed"); if (!a) return;
   ev.preventDefault(); ev.stopPropagation();
   const st = a.dataset.st, cur = ((state.wartung||{})[st]||{}).datum || "";
-  const v = prompt("Wartung " + st + " " + (SNAME[st]||"") + " am (TT.MM.JJJJ)?\nLeer lassen = Eintrag löschen, dann wird wieder aus den Daten geschätzt.", cur ? cur.split("-").reverse().join(".") : "");
-  if (v === null) return;
+  if (cur) return;   // schon festgesetzt
+  const v = prompt("Wartung " + st + " " + (SNAME[st]||"") + " am (TT.MM.JJJJ)?\nAchtung: kann nur einmal eingetragen werden.", "");
+  if (v === null || !v.trim()) return;
   const m = /^\s*(\d{1,2})\.(\d{1,2})\.(\d{2,4})\s*$/.exec(v);
   if (v.trim() && !m) { alert("Bitte als TT.MM.JJJJ eingeben."); return; }
   const datum = m ? (m[3].length === 2 ? "20" + m[3] : m[3]) + "-" + m[2].padStart(2,"0") + "-" + m[1].padStart(2,"0") : "";
@@ -576,25 +602,28 @@ function renderTiles(sessions, evs){
     const states = recent.map(sstate); const worst = states.slice().sort((a,b)=>RANK[a[0]]-RANK[b[0]])[0];
     const open = recent.filter(s => !s.komplett), done = recent.filter(s => s.komplett);
     // laufende oben; abgeschlossene Zeiträume eingeklappt (ohne laufende: der neueste bleibt sichtbar)
-    const shown = open.length ? open : done.slice(0, 1), folded = open.length ? done : done.slice(1);
+    // eingeklappt stehen ALLE abgeschlossenen Zeiträume der Station (nicht nur die der letzten 24 h), neueste Aufnahmen zuerst
+    const shown = open.length ? open : done.slice(0, 1),
+      folded = list.filter(s => s.komplett && !shown.includes(s)).sort((a,b) => (pDE(b.letzte_aufnahme)||0) - (pDE(a.letzte_aufnahme)||0));
     let body = shown.length > 1 ? groupBlock(shown, stamps) : shown.map(s => sessBlock(s, stamps[s.key]||{})).join("");
     if (folded.length) body += `<details class="gd dn" data-g="${esc(code)}-fertig"><summary>Abgeschlossene Zeiträume (${folded.length})</summary>${folded.map(s => sessBlock(s, stamps[s.key]||{})).join("")}</details>`;
     tiles.push({rank: RANK[worst[0]], html: `<div class="tile ${worst[0]}"><div class="th"><span class="kz" style="${stStyle(code)}">${esc(code)}</span>${esc(name)}<span class="tg">${esc(worst[1])}</span></div>${body}${wartungLine(code, list)}</div>`});
   });
   tiles.sort((a,b)=>a.rank-b.rank);
   // aufgeklappte „Zeiträume einzeln“ beim Neuzeichnen (alle paar Sekunden) offen lassen
-  const openG = new Set([...document.querySelectorAll("#stations details.gd[open]")].map(d => d.dataset.g));
+  const openG = new Set([...document.querySelectorAll("#stations details.gd[open], #standby details.gd[open]")].map(d => d.dataset.g));
   $("stations").innerHTML = tiles.map(t=>t.html).join("");
   document.querySelectorAll("#stations details.gd").forEach(d => { if (openG.has(d.dataset.g)) d.open = true; });
   $("secData").textContent = tiles.length ? "Übertragungen" : "Übertragungen – gerade keine";
   $("standby").innerHTML = sby.join(""); $("secSby").classList.toggle("hidden", !sby.length);
-  $("stations").querySelectorAll(".sess2:not(.grp)").forEach(el => el.onclick = () => el.dataset.p && openFolder(el.dataset.p));
+  document.querySelectorAll("#standby details.gd").forEach(d => { if (openG.has(d.dataset.g)) d.open = true; });
+  $("stations").querySelectorAll(".sess2:not(.grp)").forEach(el => el.onclick = (ev) => { if (ev.target.closest && ev.target.closest("details.more, .wed")) return; el.dataset.p && openFolder(el.dataset.p); });
   $("stations").querySelectorAll(".gr").forEach(el => el.onclick = (ev) => { ev.stopPropagation(); el.dataset.p && openFolder(el.dataset.p); });
   renderWartSum(byStation);
   const known = new Set(Object.keys(byStation));
   $("nodata").innerHTML = STATIONS.filter(([c]) => !known.has(c) && c!=="TEST").map(([c,n]) => { const w = wartungInfo(c, []);
     const sd = d => d.toLocaleDateString("de-DE", {day:"2-digit", month:"2-digit", year:"2-digit"});
-    const ed = `<a href="#" class="wed" data-st="${esc(c)}" title="Wartungstag eintragen">✎</a>`;
+    const ed = ((state.wartung||{})[c]||{}).datum ? "" : `<a href="#" class="wed" data-st="${esc(c)}" title="Wartungstag eintragen (nur einmal möglich)">✎</a>`;
     const wt = w ? `<span class="ft wt ${w.days < 0 ? "bad" : w.days <= 30 ? "warn" : ""}" style="display:block;margin-top:2px" title="Letzte Wartung ${fD(w.m)} (${esc(w.src)}), nächste fällig ${fD(w.next)}">Wartung ${sd(w.m)} · fällig ${sd(w.next)} ${ed}</span>`
                  : `<span class="ft" style="display:block;margin-top:2px">Wartung unbekannt ${ed}</span>`;
     return `<div title="${esc(n)}"><span class="code" style="${stStyle(c)}">${esc(c)}</span>${esc(n)}${wt}</div>`; }).join("");

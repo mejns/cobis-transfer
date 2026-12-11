@@ -51,6 +51,7 @@ type RecvSession struct {
 	LastFile     string    `json:"letzte_aufnahme"`
 	HelperPhase  string    `json:"phase_helfer"`
 	HelperUpdate string    `json:"aktualisiert_helfer"`
+	HelperVer    string    `json:"version_helfer,omitempty"` // Programmversion beim Helfer (aus status.json)
 	TotalFiles   int       `json:"dateien_gesamt"`
 	Arrived      int       `json:"angekommen"`
 	Secured      int       `json:"gesichert"`  // auf mindestens einer Platte
@@ -709,6 +710,7 @@ func (r *Receiver) processSession(ctx context.Context, rm Remote, cs *cloudSessi
 	if st.Station != "" {
 		s.Station, s.StationName, s.Helper, s.Recorder = st.Station, st.StationName, st.Helper, st.Recorder
 		s.FirstFile, s.LastFile, s.HelperPhase, s.HelperUpdate = st.FirstFile, st.LastFile, st.Phase, st.Updated
+		s.HelperVer = st.Version
 		s.Leistung = st.Leistung
 		if st.Eingelesen != "" {
 			s.Eingelesen = st.Eingelesen
