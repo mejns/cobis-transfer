@@ -142,6 +142,9 @@ func (j *Job) StartTransferOnly(fp string, cfg Config) error {
 	if j.meta.Fingerprint == "" {
 		j.meta.Fingerprint = fp // sonst ginge status.json ohne Fingerabdruck in die Cloud
 	}
+	if j.meta.Eingelesen == "" && !s.Started.IsZero() {
+		j.meta.Eingelesen = s.Started.Format(time.RFC3339)
+	}
 	j.cancel = cancel
 	j.current = map[string]bool{}
 	j.started = time.Now()

@@ -37,6 +37,8 @@ type RecvConfig struct {
 	Cloud Access            `json:"cloud"` // Hauptzugang zum Cloud-Speicher
 	// CloudTB: Größe des Cloud-Speichers laut Tarif (Hetzner meldet sie nicht); 0 = 1 TB (BX11).
 	CloudTB float64 `json:"cloud_tb,omitempty"`
+	// Ort dieses Rechners auf der Cloud-Karte (ab 0.9.12); leer = Freiburg.
+	Ort *Standort `json:"ort,omitempty"`
 }
 
 type RecvSession struct {
@@ -69,6 +71,9 @@ type RecvSession struct {
 	Notified     bool      `json:"komplett_gemeldet,omitempty"` // „komplett“ schon einmal gemeldet
 	ReceiptBoth  bool      `json:"quittung_beide,omitempty"`    // Quittung „auf beiden Platten“ an den Helfer gesendet
 	Leistung     *perfInfo `json:"leistung,omitempty"`          // Leistung beim Helfer (ab Sender 0.9.9)
+	Eingelesen   string    `json:"eingelesen,omitempty"`        // Karte im Sender eingelesen (ab 0.9.12)
+	AkkuLetzte   float64   `json:"akku_letzte,omitempty"`       // letzte Akkuspannung laut Rekorder-Log (V)
+	AkkuMax      float64   `json:"akku_max,omitempty"`          // höchste Akkuspannung laut Rekorder-Log (V)
 	Format       int       `json:"format,omitempty"`            // 2 = ab 0.9.8 (gleichwertige Platten)
 }
 
@@ -173,6 +178,7 @@ func (r *Receiver) Snapshot() map[string]any {
 	return map[string]any{
 		"conflicts":   cl,
 		"sessions":    list,
+		"wartung":     wartungSnapshot(),
 		"events":      lastEvents(r.events, 1000),
 		"busy":        r.busy,
 		"disks":       r.disk,
@@ -199,6 +205,7 @@ func (r *Receiver) setBusy(s string) {
 // Loop prüft regelmäßig die Cloud (bzw. den Eingangsordner).
 func (r *Receiver) Loop() {
 	r.loadVerlauf()
+	go r.karteLoop()
 	if observer {
 		r.observeLoop()
 		return
@@ -257,6 +264,12 @@ func (r *Receiver) scan(force bool) (more bool) {
 	if err != nil {
 		r.setInbox("Fehler: " + err.Error())
 		return false
+	}
+	{
+		// Wartungstage auch auf einem Rechner, der nur anzeigt
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		refreshWartung(ctx, rm)
+		cancel()
 	}
 	{
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -363,10 +376,12 @@ func (r *Receiver) scan(force bool) (more bool) {
 	defer r.publishAll(cfg, lines)
 	// Lebenszeichen während langer Runden (Download + Abgleich), damit der Beobachter nicht
 	// „nicht aktiv“ zeigt und Plattenänderungen früh sieht
-	hb := make(chan struct{})
-	defer close(hb)
+	hb, hbDone := make(chan struct{}), make(chan struct{})
+	defer func() { close(hb); <-hbDone }() // Runde endet erst, wenn auch das Lebenszeichen fertig ist
+	every := heartbeatEvery
 	go func() {
-		t := time.NewTicker(heartbeatEvery)
+		defer close(hbDone)
+		t := time.NewTicker(every)
 		defer t.Stop()
 		for {
 			select {
@@ -578,6 +593,30 @@ func (r *Receiver) publishAll(cfg RecvConfig, lines [2]*archLine) {
 	publishState(ctx, rm, metas, paths)
 }
 
+// readAkku: Akkuspannung laut Song-Meter-Log (aus bericht.json des Senders): letzte Spannung
+// der zeitlich letzten Log-Datei und höchste über alle. Die Logs der Minis sind nicht immer
+// zuverlässig – nur als Hinweis verwenden.
+func readAkku(dir string) (last, maxV float64) {
+	b, err := os.ReadFile(filepath.Join(dir, "bericht.json"))
+	if err != nil {
+		return 0, 0
+	}
+	var rep struct {
+		Logs []LogSummary `json:"logs"`
+	}
+	if json.Unmarshal(b, &rep) != nil {
+		return 0, 0
+	}
+	sort.Slice(rep.Logs, func(a, b int) bool { return rep.Logs[a].Datei < rep.Logs[b].Datei })
+	for _, l := range rep.Logs {
+		if len(l.SpannungV) == 3 && l.SpannungV[1] > 0 {
+			maxV = max(maxV, l.SpannungV[1])
+			last = l.SpannungV[2]
+		}
+	}
+	return last, maxV
+}
+
 func readStatus(dir string) statusFile {
 	var s statusFile
 	if b, err := os.ReadFile(filepath.Join(dir, "status.json")); err == nil {
@@ -659,6 +698,7 @@ func (r *Receiver) processSession(ctx context.Context, rm Remote, cs *cloudSessi
 	key, dir := cs.key, cs.local
 	st := readStatus(dir)
 	state := loadStateCached(filepath.Join(dir, "state.jsonl"))
+	akkuLast, akkuMax := readAkku(dir)
 
 	r.mu.Lock()
 	s, known := r.sessions[key]
@@ -670,6 +710,12 @@ func (r *Receiver) processSession(ctx context.Context, rm Remote, cs *cloudSessi
 		s.Station, s.StationName, s.Helper, s.Recorder = st.Station, st.StationName, st.Helper, st.Recorder
 		s.FirstFile, s.LastFile, s.HelperPhase, s.HelperUpdate = st.FirstFile, st.LastFile, st.Phase, st.Updated
 		s.Leistung = st.Leistung
+		if st.Eingelesen != "" {
+			s.Eingelesen = st.Eingelesen
+		}
+		if akkuMax > 0 {
+			s.AkkuLetzte, s.AkkuMax = akkuLast, akkuMax
+		}
 		s.TotalFiles, s.TotalBytes = st.TotalFiles, st.TotalBytes
 	} else if s.Station == "" {
 		s.Station = strings.SplitN(key, "_", 2)[0]

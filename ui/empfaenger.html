@@ -40,6 +40,10 @@
   .pr .bar { margin:0; height:8px; } .pr span:last-child { text-align:right; }
   .ft { font-size:12px; color:var(--muted); margin-top:6px; }
   .ft.w { color:var(--warn); }
+  .ft.wt.warn { color:#b86e00; font-weight:600; } .ft.wt.bad { color:var(--bad); font-weight:600; }
+  .wed { text-decoration:none; margin-left:4px; color:var(--muted); }
+  #bkBanner[data-s=rot] { background:#fdecea; color:#b3261e; } #bkBanner[data-s=gelb] { background:#fbecd2; color:#8a5200; } #bkBanner[data-s=grau] { background:#eef2f0; color:var(--ink); }
+  #wartSum { margin:-4px 0 12px; border-radius:8px; padding:8px 12px; font-size:14px; background:#fbecd2; color:#8a5200; }
   .sess2 { border-top:1px solid #eef2f0; margin-top:8px; padding-top:8px; cursor:pointer; }
   .sess2:first-of-type { border-top:0; margin-top:0; padding-top:0; }
   .sby { display:grid; grid-template-columns:repeat(auto-fill,minmax(210px,1fr)); gap:8px; margin-bottom:14px; }
@@ -53,6 +57,8 @@
   .seg2 button { border:0; border-radius:0; }
   .cq { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px 16px; margin-bottom:12px; }
   .cq .big { font-size:22px; font-weight:700; }
+  .karte { position:relative; height:clamp(380px,62vh,720px); border-radius:12px; overflow:hidden; background:#040a16; margin-bottom:12px; }
+  .karte canvas { display:block; width:100%; height:100%; background:#040a16; }
   .ctab { width:100%; border-collapse:collapse; font-size:13px; background:var(--card); border:1px solid var(--line); border-radius:12px; overflow:hidden; }
   .ctab th { text-align:left; font-size:12px; color:var(--muted); font-weight:600; padding:8px 12px; background:#f7faf9; border-bottom:1px solid var(--line); }
   .ctab td { padding:8px 12px; border-bottom:1px solid #eef2f0; vertical-align:top; }
@@ -90,9 +96,9 @@
   .bar > div { height:100%; }
   .cqleg { display:flex; flex-wrap:wrap; gap:4px 14px; font-size:12.5px; color:var(--muted); margin-bottom:4px; }
   .cqleg i { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:5px; vertical-align:-1px; }
-  .b1 > div { background:var(--blue); }
-  .b2 > div { background:var(--accent2); }
-  .b3 > div { background:#8a6bb8; }
+  .b1 > div { background:#9db7d6; }   /* blasse Fortschrittsfarben – kräftige Farben gehören den Stationen */
+  .b2 > div { background:#9fcbbb; }
+  .b3 > div { background:#bfb1d9; }
   .lbl { display:flex; flex-wrap:wrap; gap:4px 8px; justify-content:space-between; align-items:center; font-size:12px; color:var(--muted); }
   .chip { font-size:11px; padding:1px 7px; border-radius:8px; background:#e7ecea; color:var(--muted); white-space:nowrap; }
   .chip.ok { background:#d5ece4; color:var(--accent); font-weight:700; }
@@ -110,6 +116,7 @@
   .list div:hover { background:#eef6f3; }
   .actions { display:flex; gap:10px; justify-content:flex-end; margin-top:10px; }
 </style>
+<link rel="stylesheet" href="/dunkel.css">
 </head>
 <body>
 <header>
@@ -131,6 +138,8 @@
       <div class="row" id="cCodeRow"><input type="text" id="cCode" placeholder="COBIS-… einfügen" autocomplete="off" spellcheck="false"><button onclick="testCloud()">Verbindung prüfen</button></div>
       <label>Platte 1 – Hauptordner (z. B. E:\CoBiS_Audio) <span class="muted" style="font-weight:400">– darf fehlen, solange Platte 2 steckt</span></label><div class="row"><input type="text" id="cD1"><button onclick="browse('cD1')">Wählen …</button></div>
       <label>Platte 2 – Hauptordner (z. B. F:\CoBiS_Audio) <span class="muted" style="font-weight:400">– darf fehlen, solange Platte 1 steckt</span></label><div class="row"><input type="text" id="cD2"><button onclick="browse('cD2')">Wählen …</button></div>
+      <label>Ort dieses Rechners <span class="muted" style="font-weight:400">– steht in der Cloud-Ansicht unter „CoBiS-Datenbank“; leer = Freiburg</span></label>
+      <div class="row"><input type="text" id="cOrt" maxlength="40" placeholder="z. B. Petersfehn"><button onclick="saveOrt($('cOrt').value)">Ort speichern</button></div>
       <div id="erbeBox"></div>
       <div id="cErr" class="muted" style="color:var(--bad)"></div>
       <div class="actions"><button class="primary" onclick="saveCfg()">Speichern</button></div>
@@ -144,10 +153,11 @@
         <span class="muted" style="margin-left:auto"><b id="tot"></b> · geprüft <span id="scan"></span></span>
     </div>
     <div id="formerBox" class="hidden muted" style="margin:-4px 0 10px;font-size:13px"></div>
-    <div id="bkBanner" class="hidden" style="margin:-4px 0 12px;background:#fbecd2;color:#8a5200;border-radius:8px;padding:8px 12px;font-size:14px"></div>
+    <div id="bkBanner" class="hidden" data-s="gelb" style="margin:-4px 0 12px;border-radius:8px;padding:8px 12px;font-size:14px"></div>
 
     <div id="cloudView" class="hidden">
-      <div class="cq"><div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:6px">
+      <div class="karte" id="karteBox"><canvas id="cmap"></canvas></div>
+      <div class="cq" id="cqBox"><div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:6px">
         <span><span class="big" id="cqUsed"></span> <span class="muted" id="cqOf"></span></span><span class="muted" id="cqTime"></span></div>
         <div class="bar" id="cqBar" style="height:10px;margin:8px 0 6px;display:flex"></div>
         <div id="cqLeg" class="cqleg"></div>
@@ -156,6 +166,7 @@
       <p class="muted" style="margin-top:8px">Nur lesen – hier wird nichts gelöscht. Ralphs Empfänger löscht jede Datei in der Cloud, sobald sie geprüft auf einer Platte liegt. Die kleinen Protokolle bleiben, bis die Übertragung komplett ist.</p>
     </div>
     <div id="ovView">
+    <div id="wartSum" class="hidden"></div>
     <div class="sec" id="secData">Übertragungen</div>
     <div class="tiles" id="stations"></div>
     <div class="sec" id="secSby">Standby – warten auf die nächste Karte</div>
@@ -346,17 +357,18 @@ function renderConflicts(list){
 function openFolder(p){ api("/api/recv/openfolder",{Path:p}); }
 
 const SNAME = Object.fromEntries(STATIONS);
-// feste Farbe je Station für die Cloud-Ansicht – bewusst ohne Blau/Grün/Violett (die stehen in
-// der Übersicht für „beim Helfer“, „Platte 1“, „Platte 2“)
-const ST_HUE = [0, 48, 330, 22, 58, 350, 12, 315, 38, 340, 28, 52, 6];
+// feste Farbe je Station (ganzer Farbkreis); die Fortschrittsbalken sind dafür blass gehalten
+const ST_HUE = [0, 200, 48, 280, 125, 330, 175, 25, 235, 90, 305, 150, 258];   // ganzer Farbkreis
 function stColor(code){
   let i = STATIONS.findIndex(x => x[0] === code);
-  if (i < 0) i = (parseInt(String(code).slice(1)) || 0) + 7;
+  if (i < 0) i = Math.abs(parseInt(String(code).slice(1)) || 0) + 7;
   const h = ST_HUE[i % ST_HUE.length], light = Math.floor(i / ST_HUE.length) % 2 ? 68 : 48;
   return `hsl(${h} 70% ${light}%)`;
 }
+// Stationskürzel überall in der Stationsfarbe
+function stStyle(code){ return /^S\d+$/.test(code||"") ? `background:${stColor(code)};color:${stInk(code)}` : ""; }
 // Schrift auf der Stationsfarbe: dunkel bei hellen/gelben Tönen
-function stInk(code){ const m = /hsl\((\d+) 70% (\d+)%\)/.exec(stColor(code)); return m && (+m[2] > 60 || (+m[1] >= 38 && +m[1] <= 65)) ? "#222" : "#fff"; }
+function stInk(code){ const m = /hsl\((\d+) 70% (\d+)%\)/.exec(stColor(code)); return m && (+m[2] > 60 || (+m[1] >= 38 && +m[1] <= 200)) ? "#222" : "#fff"; }
 const d10 = x => (x||"").slice(0,10);
 const hm = iso => { const d = new Date(iso); return isNaN(d) ? "" : d.toLocaleTimeString("de-DE",{hour:"2-digit",minute:"2-digit"}); };
 const dmhm = iso => { const d = new Date(iso); return isNaN(d) ? "" : d.toLocaleDateString("de-DE",{day:"2-digit",month:"2-digit"})+" "+hm(iso); };
@@ -469,6 +481,83 @@ function groupBlock(list, stamps){
     <div class="ft">${foot.join(" · ")}</div>${warns.map(w=>`<div class="ft w">${esc(w)}</div>`).join("")}
     <details class="gd" data-g="${esc(list[0].station||"")}"><summary>Zeiträume einzeln (${list.length})</summary>${rows}</details></div>`;
 }
+// ---- Wartung (alle 6 Monate) ----
+// Letzte Wartung: eingetragener Tag (Ralph/Jonas, anfangs aus der Standort-Tabelle) – sonst
+// aus der neuesten Karte geschätzt: Karte kurz nach der letzten Aufnahme eingelesen (≤ 3 Tage)
+// → Wartung = letzte Aufnahme; sonst (Rekorder fiel aus oder Altbestand) → Einlesen − 2 Tage.
+const WARTUNG_MON = 6;
+function pDE(x){
+  let m = /^(\d\d)\.(\d\d)\.(\d{4})(?:[ T](\d\d):(\d\d))?/.exec(x||"");
+  if (m) return new Date(+m[3], +m[2]-1, +m[1], +(m[4]||0), +(m[5]||0));
+  m = /^(\d{4})-(\d\d)-(\d\d)(?:[ T](\d\d):(\d\d))?/.exec(x||"");
+  return m ? new Date(+m[1], +m[2]-1, +m[3], +(m[4]||0), +(m[5]||0)) : null;
+}
+function pIso(x){ const d = x ? new Date(x) : null; return d && !isNaN(d) && d.getFullYear() >= 2000 ? d : null; }
+function dayStart(d){ const x = new Date(d); x.setHours(0,0,0,0); return x; }
+function addMon(d, n){ const x = new Date(d); x.setMonth(x.getMonth()+n); return x; }
+function fD(d){ return d.toLocaleDateString("de-DE", {day:"2-digit", month:"2-digit", year:"numeric"}); }
+function volt(v){ return Number(v).toFixed(2).replace(".", ",") + " V"; }
+function wartungInfo(code, list){
+  const man = (state.wartung||{})[code];
+  let newest = null, tLast = null;
+  (list||[]).forEach(s => { const t = pDE(s.letzte_aufnahme); if (t && (!tLast || t > tLast)) { tLast = t; newest = s; } });
+  let m = null, src = "", ausfall = "";
+  let note = "";
+  if (newest) {
+    // Einlesen der Karte: frühestes Einlesen einer Übertragung der Station nach der letzten
+    // Aufnahme (eine Karte monatsweise über mehrere Tage eingelesen zählt ab dem ersten Tag)
+    let tSend = null;
+    (list||[]).forEach(s => { const t = pIso(s.eingelesen) || pIso(s.zuerst_gesehen); if (t && t >= tLast && (!tSend || t < tSend)) tSend = t; });
+    const gap = tSend ? (tSend - tLast) / 864e5 : 0;
+    if (gap <= 3) { m = tLast; src = "letzte Aufnahme"; }
+    else {
+      m = new Date(tSend - 2*864e5); src = "geschätzt";
+      if (gap > 14) {
+        ausfall = "Letzte Aufnahme " + fD(tLast) + ", Karte erst " + Math.round(gap) + " Tage später eingelesen – Rekorder ausgefallen oder Altbestand?";
+        const v = newest.akku_letzte, vm = newest.akku_max;
+        if (v && vm) ausfall += " · Akku zuletzt " + volt(v) + (v / (vm > 6 ? 2 : 1) < 3.45 ? " – leer?" : "") + " (laut Rekorder-Log, ungeprüft)";
+      }
+    }
+  }
+  if (man && man.datum) {
+    const md = new Date(man.datum + "T12:00:00");
+    // Kalendertage: gilt, wenn er höchstens einen Tag vor der letzten Aufnahme der neuesten Karte liegt
+    const lim = tLast ? dayStart(tLast) : null; if (lim) lim.setDate(lim.getDate() - 1); // Kalendertag, sommerzeitfest
+    if (!lim || dayStart(md) >= lim) { m = md; src = "eingetragen"; }
+    else note = "eingetragen " + fD(md) + " ist älter als die letzte Karte";
+  }
+  if (!m) return null;
+  const next = addMon(m, WARTUNG_MON), days = Math.round((dayStart(next) - dayStart(new Date())) / 864e5);
+  return {m, src, next, days, ausfall, note};
+}
+function wartungLine(code, list){
+  const w = wartungInfo(code, list);
+  const ed = /^S\d+$/.test(code) ? `<a href="#" class="wed" data-st="${esc(code)}" title="Wartungstag eintragen">✎</a>` : "";
+  if (!w) return `<div class="ft wt">Wartung: unbekannt ${ed}</div>`;
+  const cls = w.days < 0 ? "bad" : w.days <= 30 ? "warn" : "";
+  const due = w.days < 0 ? "überfällig seit " + (-w.days) + " Tagen" : "in " + w.days + " Tagen";
+  return `<div class="ft wt ${cls}">Letzte Wartung ${fD(w.m)} (${esc(w.src)}${w.note ? "; " + esc(w.note) : ""}) · nächste fällig ${fD(w.next)} (${due}) ${ed}</div>`
+    + (w.ausfall ? `<div class="ft w">${esc(w.ausfall)}</div>` : "");
+}
+function renderWartSum(byStation){
+  const codes = new Set([...Object.keys(byStation), ...Object.keys(state.wartung||{})]);
+  const due = [];
+  codes.forEach(c => { const w = wartungInfo(c, byStation[c]||[]); if (w && w.days <= 30) due.push([w.days, c]); });
+  due.sort((a,b) => a[0]-b[0]);
+  $("wartSum").classList.toggle("hidden", !due.length);
+  $("wartSum").innerHTML = due.length ? "🔧 Wartung fällig: " + due.map(([d,c]) => `<b>${esc(c)} ${esc(SNAME[c]||"")}</b> ` + (d < 0 ? "seit " + (-d) + " Tagen überfällig" : "in " + d + " Tagen")).join(" · ") : "";
+}
+document.addEventListener("click", async ev => {
+  const a = ev.target.closest && ev.target.closest(".wed"); if (!a) return;
+  ev.preventDefault(); ev.stopPropagation();
+  const st = a.dataset.st, cur = ((state.wartung||{})[st]||{}).datum || "";
+  const v = prompt("Wartung " + st + " " + (SNAME[st]||"") + " am (TT.MM.JJJJ)?\nLeer lassen = Eintrag löschen, dann wird wieder aus den Daten geschätzt.", cur ? cur.split("-").reverse().join(".") : "");
+  if (v === null) return;
+  const m = /^\s*(\d{1,2})\.(\d{1,2})\.(\d{2,4})\s*$/.exec(v);
+  if (v.trim() && !m) { alert("Bitte als TT.MM.JJJJ eingeben."); return; }
+  const datum = m ? (m[3].length === 2 ? "20" + m[3] : m[3]) + "-" + m[2].padStart(2,"0") + "-" + m[1].padStart(2,"0") : "";
+  try { await api("/api/recv/wartung", {station: st, datum}); poll(); } catch(e) { alert(e.message); }
+});
 const RANK = {warn:0, run:1, one:2, ok:3};
 function renderTiles(sessions, evs){
   const stamps = stampsByKey(evs), now = Date.now();
@@ -481,7 +570,7 @@ function renderTiles(sessions, evs){
     const recent = list.filter(s => { if (!s.komplett) return true; const t = (stamps[s.key]||{}).p2; return t && now - new Date(t) < 24*3600e3; });
     if (!recent.length) {
       const s = list[0], t = (stamps[s.key]||{}).p2;
-      sby.push(`<div class="tile"><div class="th"><span class="kz">${esc(code)}</span>${esc(name)}</div><div class="ft">zuletzt ${t? dmhm(t) : esc(d10(s.zuerst_gesehen))} · ${nf(s.dateien_gesamt)} Dateien<br>aufgenommen bis ${esc(d10(s.letzte_aufnahme)||"?")}</div></div>`);
+      sby.push(`<div class="tile"><div class="th"><span class="kz" style="${stStyle(code)}">${esc(code)}</span>${esc(name)}</div><div class="ft">zuletzt ${t? dmhm(t) : esc(d10(s.zuerst_gesehen))} · ${nf(s.dateien_gesamt)} Dateien<br>aufgenommen bis ${esc(d10(s.letzte_aufnahme)||"?")}</div>${wartungLine(code, list)}</div>`);
       return;
     }
     const states = recent.map(sstate); const worst = states.slice().sort((a,b)=>RANK[a[0]]-RANK[b[0]])[0];
@@ -490,7 +579,7 @@ function renderTiles(sessions, evs){
     const shown = open.length ? open : done.slice(0, 1), folded = open.length ? done : done.slice(1);
     let body = shown.length > 1 ? groupBlock(shown, stamps) : shown.map(s => sessBlock(s, stamps[s.key]||{})).join("");
     if (folded.length) body += `<details class="gd dn" data-g="${esc(code)}-fertig"><summary>Abgeschlossene Zeiträume (${folded.length})</summary>${folded.map(s => sessBlock(s, stamps[s.key]||{})).join("")}</details>`;
-    tiles.push({rank: RANK[worst[0]], html: `<div class="tile ${worst[0]}"><div class="th"><span class="kz">${esc(code)}</span>${esc(name)}<span class="tg">${esc(worst[1])}</span></div>${body}</div>`});
+    tiles.push({rank: RANK[worst[0]], html: `<div class="tile ${worst[0]}"><div class="th"><span class="kz" style="${stStyle(code)}">${esc(code)}</span>${esc(name)}<span class="tg">${esc(worst[1])}</span></div>${body}${wartungLine(code, list)}</div>`});
   });
   tiles.sort((a,b)=>a.rank-b.rank);
   // aufgeklappte „Zeiträume einzeln“ beim Neuzeichnen (alle paar Sekunden) offen lassen
@@ -501,8 +590,14 @@ function renderTiles(sessions, evs){
   $("standby").innerHTML = sby.join(""); $("secSby").classList.toggle("hidden", !sby.length);
   $("stations").querySelectorAll(".sess2:not(.grp)").forEach(el => el.onclick = () => el.dataset.p && openFolder(el.dataset.p));
   $("stations").querySelectorAll(".gr").forEach(el => el.onclick = (ev) => { ev.stopPropagation(); el.dataset.p && openFolder(el.dataset.p); });
+  renderWartSum(byStation);
   const known = new Set(Object.keys(byStation));
-  $("nodata").innerHTML = STATIONS.filter(([c]) => !known.has(c) && c!=="TEST").map(([c,n]) => `<div title="${esc(n)}"><span class="code">${esc(c)}</span>${esc(n)}</div>`).join("");
+  $("nodata").innerHTML = STATIONS.filter(([c]) => !known.has(c) && c!=="TEST").map(([c,n]) => { const w = wartungInfo(c, []);
+    const sd = d => d.toLocaleDateString("de-DE", {day:"2-digit", month:"2-digit", year:"2-digit"});
+    const ed = `<a href="#" class="wed" data-st="${esc(c)}" title="Wartungstag eintragen">✎</a>`;
+    const wt = w ? `<span class="ft wt ${w.days < 0 ? "bad" : w.days <= 30 ? "warn" : ""}" style="display:block;margin-top:2px" title="Letzte Wartung ${fD(w.m)} (${esc(w.src)}), nächste fällig ${fD(w.next)}">Wartung ${sd(w.m)} · fällig ${sd(w.next)} ${ed}</span>`
+                 : `<span class="ft" style="display:block;margin-top:2px">Wartung unbekannt ${ed}</span>`;
+    return `<div title="${esc(n)}"><span class="code" style="${stStyle(c)}">${esc(c)}</span>${esc(n)}${wt}</div>`; }).join("");
 }
 function renderEvents(evs, sessions){
   const sk = Object.fromEntries(sessions.map(s=>[s.key,s]));
@@ -518,7 +613,7 @@ function renderEvents(evs, sessions){
     const name = e.station_name || s.station_name || SNAME[code] || "";
     const von = d10(s.erste_aufnahme || e.von), bis = d10(s.letzte_aufnahme || e.bis), n = s.dateien_gesamt || e.dateien;
     const det = (von||bis ? `Aufnahmen ${esc(von||"?")} – ${esc(bis||"?")}` : "") + (n ? `${von||bis?" · ":""}${nf(n)} Dateien` : "");
-    h += `<div class="ev2 ${esc(e.art)}"><span class="t">${isNaN(d)? "" : hm(iso)}</span><div><span class="kz">${esc(code)}</span><b>${esc(name)}</b> · <span class="w2">${esc(evWas(e))}</span>${det? `<div class="d">${det}</div>`:""}</div></div>`;
+    h += `<div class="ev2 ${esc(e.art)}"><span class="t">${isNaN(d)? "" : hm(iso)}</span><div><span class="kz" style="${stStyle(code)}">${esc(code)}</span><b>${esc(name)}</b> · <span class="w2">${esc(evWas(e))}</span>${det? `<div class="d">${det}</div>`:""}</div></div>`;
   });
   $("events").innerHTML = h;
 }
@@ -535,7 +630,8 @@ function renderEvents(evs, sessions){
 
 let view = "ov";
 function setView(v){ view = v; $("vOv").classList.toggle("on", v==="ov"); $("vCl").classList.toggle("on", v==="cl");
-  $("ovView").classList.toggle("hidden", v!=="ov"); $("cloudView").classList.toggle("hidden", v!=="cl"); if (state) render(); }
+  $("ovView").classList.toggle("hidden", v!=="ov"); $("cloudView").classList.toggle("hidden", v!=="cl"); if (state) render();
+  if (v === "cl") karteStart(); else clearInterval(karteTimer); }
 function renderCloud(c, sessions){
   if (!c) { $("cqUsed").textContent = "–"; $("cqOf").textContent = state.beobachter ? "Ralphs Empfänger hat noch keine Cloud-Übersicht gemeldet (ab Version 0.8.8, alle 5 Min)." : "Cloud-Übersicht wird erstellt (alle 5 Min) …"; $("cqRows").innerHTML = ""; return; }
   const p = c.quota ? Math.min(100, 100*c.used/c.quota) : 0;
@@ -578,8 +674,7 @@ function renderSingles(e){
   if (n2) parts.push(nf(n2) + " Dateien nur auf Platte 2");
   const other = n1 && n2 ? "die jeweils andere Platte" : n1 ? "Platte 2" : "Platte 1";
   b.textContent = (days>=14 ? "⚠ " : "") + parts.join(", ") + (days>0 ? ", älteste seit " + days + (days===1?" Tag":" Tagen") : "") + ". Schließ " + other + " an – der Abgleich läuft dann von selbst.";
-  b.style.background = days>=30 ? "#fdecea" : days>=14 ? "#fbecd2" : "#eef2f0";
-  b.style.color = days>=30 ? "#b3261e" : days>=14 ? "#8a5200" : "var(--ink)";
+  b.dataset.s = days>=30 ? "rot" : days>=14 ? "gelb" : "grau";   // Farben im Stil
   b.classList.remove("hidden");
 }
 function render(){
@@ -596,18 +691,18 @@ function render(){
     const r = d.ralph || {};
     const fresh = r.zeit && (Date.now() - new Date(r.zeit)) < 15*60e3;
     $("dR").textContent = r.fehler ? r.fehler : (r.zeit ? (fresh ? "läuft" : "nicht aktiv") + " · zuletzt gemeldet " + ago(r.zeit) + (r.rechner ? " · Rechner " + r.rechner : "") + (r.version ? " · Version " + r.version : "") + (r.cloud && r.cloud !== "ok" ? " · " + r.cloud : "") : "–");
-    $("dotR").style.background = fresh && !r.fehler ? "#2d8f77" : "#b3261e";
+    $("dotR").style.background = fresh && !r.fehler ? "var(--accent2)" : "var(--bad)";
   }
   const [d1,d2] = (d.disks || ["",""]).map(x => x || "");
   $("d1").textContent = d1; $("d2").textContent = d2;
   $("d0").textContent = d.inbox || "";
-  $("takeBtn").classList.toggle("hidden", obs || !d.sperre); $("dot0").style.background = d.inbox === "ok" ? "#2d8f77" : "#b3261e";
-  $("dot1").style.background = d1.startsWith("ok") ? "#2d8f77" : "#b3261e";
-  $("dot2").style.background = d2.startsWith("ok") ? "#2d8f77" : "#b3261e";
+  $("takeBtn").classList.toggle("hidden", obs || !d.sperre); $("dot0").style.background = d.inbox === "ok" ? "var(--accent2)" : "var(--bad)";
+  $("dot1").style.background = d1.startsWith("ok") ? "var(--accent2)" : "var(--bad)";
+  $("dot2").style.background = d2.startsWith("ok") ? "var(--accent2)" : "var(--bad)";
   $("scan").textContent = d.last_scan;
   if (!obs && !cfg.cloud_ok && $("setup").classList.contains("hidden") && !window._shownSetup) { $("setup").classList.remove("hidden"); window._shownSetup = true; }
   $("cCodeRow").classList.toggle("hidden", !!cfg.cloud_ok);
-  if (!cfgShown) { $("cloudState").textContent = cfg.cloud_ok ? "– eingerichtet ("+cfg.cloud_user+" @ "+cfg.cloud_host+")" : "– noch nicht eingerichtet"; $("cD1").value = cfg.platte1||""; $("cD2").value = cfg.platte2||""; cfgShown = true; }
+  if (!cfgShown) { $("cloudState").textContent = cfg.cloud_ok ? "– eingerichtet ("+cfg.cloud_user+" @ "+cfg.cloud_host+")" : "– noch nicht eingerichtet"; $("cD1").value = cfg.platte1||""; $("cD2").value = cfg.platte2||""; $("cOrt").value = cfg.ort ? cfg.ort.name : ""; cfgShown = true; }
 
   const sessions = d.sessions || [];
   let secured = 0; sessions.forEach(s => secured += s.flac_bytes_gesichert||0);
@@ -636,6 +731,24 @@ async function poll(){
   catch(e){ $("offline").textContent = e.message; $("offline").classList.remove("hidden"); }
 }
 renderBell(); setInterval(poll, 3000); poll();
+// ---- Cloud-Karte (Animation) ----
+let karte = null, karteTimer = 0;
+async function karteTick(){
+  if (view !== "cl" || document.hidden) return;
+  try { const k = await api("/api/cloudmap"); karte && karte.update(k); } catch(e) {}
+}
+function karteStart(){
+  if (!window.CoBiSKarte) return;
+  if (!karte) karte = CoBiSKarte.start($("cmap"), {lang:"de"});
+  karteTick(); clearInterval(karteTimer); karteTimer = setInterval(karteTick, 15000);
+}
+// Ort dieses Rechners (Einstellungen): nur ein Name, er steht unter „CoBiS-Datenbank“
+async function saveOrt(name){
+  name = (name||"").trim();
+  try { await api("/api/recv/ort", {name}); await poll(); karteTick(); }
+  catch(e){ alert(e.message); }
+}
 </script>
+<script src="/cloudmap.js"></script>
 </body>
 </html>

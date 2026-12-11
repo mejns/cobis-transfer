@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>CoBiS Cloud – Vorschau (Programmfassung, Beispielwerte)</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  html,body{margin:0;height:100%;background:#040a16;color:#cfe3ff;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden}
+  canvas{display:block;width:calc(100vw - 254px);height:100vh;background:#040a16}   /* rechts die Schalter */
+  #panel{position:fixed;right:12px;top:12px;bottom:12px;width:230px;overflow:auto;background:rgba(8,14,28,0.78);border:1px solid rgba(120,170,255,0.25);border-radius:10px;padding:8px 10px;font-size:12px;color:#b9cbe6}
+  #panel b{display:block;font-size:13px;color:#dbe8ff;margin:2px 0 6px}
+  #panel label{display:flex;align-items:center;gap:6px;padding:2px 0;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #panel i{display:inline-block;width:9px;height:9px;border-radius:50%;flex:none}
+  #title{position:fixed;left:18px;top:14px;font-size:15px;letter-spacing:.04em;color:#9fd8ff;text-shadow:0 0 8px #2aa8ff}
+  #title small{display:block;font-size:12px;color:#6f86a8;text-shadow:none;letter-spacing:0}
+</style>
+</head>
+<body>
+<!-- Zeigt genau die Zeichnung, die im Programm läuft (../ui/cloudmap.js), mit Beispielwerten und
+     Testschaltern wie in der abgestimmten Vorschau (Original: cloud_vorschau_alt.html). -->
+<div id="title">CoBiS · Cloud-Datenströme<small>Programmfassung mit Beispielwerten – Stationen rechts zuschalten</small></div>
+<canvas id="c"></canvas>
+<div id="panel"><b><label style="padding:0"><input type="checkbox" id="recv" checked> CoBiS-Datenbank lädt herunter</label></b>
+<label style="gap:8px"><input type="range" id="dlr" min="0" max="15" step="0.5" value="6.5" style="flex:1"><span id="dlv">6,5 MB/s</span></label>
+<b style="margin-top:10px">Stationen laden hoch (Test)</b><div id="plist"></div></div>
+
+<script src="../ui/cloudmap.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const K = CoBiSKarte.start($("c"), {demo:true}), D = K.demo;
+const fmt = v => v.toLocaleString("de-DE") + " MB/s";
+let lastDl = 6.5;
+function setDl(v){ D.setDown(v); $("dlr").value = v; $("dlv").textContent = fmt(v); $("recv").checked = v > 0; if (v > 0) lastDl = v; }
+$("dlr").oninput = e => setDl(+e.target.value);
+$("recv").onchange = e => setDl(e.target.checked ? lastDl : 0);
+function renderList(){
+  $("plist").innerHTML = D.stations().map(s => `<label><input type="checkbox" data-c="${s.c}" ${s.up>0?"checked":""}><i style="background:hsl(${s.h},100%,60%);box-shadow:0 0 6px hsl(${s.h},100%,60%)"></i>${s.c} ${s.n}</label>`).join("");
+}
+renderList();
+$("plist").addEventListener("change", e => { const c = e.target.dataset.c; if (!c) return; D.setUp(c, e.target.checked); });
+</script>
+</body>
+</html>

@@ -12,7 +12,7 @@
   :root { --bg:#f4f6f5; --card:#fff; --ink:#1d2a26; --muted:#5f6f69; --accent:#1f6f5c; --accent2:#2d8f77;
           --warn:#b26a00; --bad:#b3261e; --line:#dfe5e2; }
   * { box-sizing:border-box; }
-  body { margin:0; font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--ink); }
+  body { margin:0; overflow-x:hidden; font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--ink); }
   header { background:var(--accent); color:#fff; padding:12px 24px; display:flex; align-items:center; gap:16px; }
   header img { width:56px; height:56px; border-radius:50%; background:#fff; box-shadow:0 1px 4px rgba(0,0,0,.25); }
   header h1 { margin:0; font-size:20px; font-weight:650; letter-spacing:.2px; }
@@ -51,10 +51,14 @@
   .banner { background:#fff6e5; border:1px solid #f0d49c; border-radius:10px; padding:12px 14px; margin-bottom:14px; font-size:14px; }
   .error { background:#fdecea; border:1px solid #f3b8b3; color:var(--bad); border-radius:10px; padding:12px 14px; margin-top:12px; }
   .ok { color:var(--accent); }
+  #rcOk[data-s=beide] { background:#dff1ea; border-color:#9fd3bf; color:#14513f; }
+  #rcOk[data-s=eine] { background:#eef3f8; border-color:#c9d9ea; }
   details { margin-top:14px; font-size:13px; }
+  .karte { position:relative; height:clamp(340px,60vh,640px); border-radius:10px; overflow:hidden; background:#040a16; margin-top:10px; }
+  .karte canvas { display:block; width:100%; height:100%; background:#040a16; }
   details ul { max-height:220px; overflow:auto; padding-left:18px; margin:6px 0; }
   .hidden { display:none !important; }
-  .modal { position:fixed; inset:0; background:rgba(0,0,0,.35); display:flex; align-items:center; justify-content:center; padding:16px; }
+  .modal { position:fixed; inset:0; z-index:40; background:rgba(0,0,0,.35); display:flex; align-items:center; justify-content:center; padding:16px; }
   .modal .card { width:100%; max-width:620px; max-height:85vh; display:flex; flex-direction:column; margin:0; }
   .list { overflow:auto; border:1px solid var(--line); border-radius:8px; margin:10px 0; flex:1; min-height:180px; }
   .list div { padding:9px 12px; border-bottom:1px solid #eef2f0; cursor:pointer; }
@@ -68,13 +72,26 @@
   .xbtn:hover { color:#b3261e; }
   #hdrHelp { margin-left:auto; cursor:pointer; background:#fff; color:var(--accent,#1f6f5c); border-radius:8px; padding:6px 12px; font-weight:600; text-decoration:none; }
   #hdrHelp + #hdrEdit { margin-left:12px; }
+  /* Ansicht Übersicht / Cloud (ab 0.9.12) */
+  /* Cloud-Animation als Seitenhintergrund: Cloud oberhalb der Kachel, Ströme laufen hinter der (leicht
+     durchsichtigen) Kachel, Stationen links, CoBiS-Datenbank mittig rechts */
+  #cmap { display:none; }
+  body.anim #cmap { display:block; position:fixed; left:0; top:0; width:100%; height:100%; z-index:0; background:#040a16; }
+  body.anim header, body.anim main { position:relative; }   /* ohne z-index: Dialoge und Tour bleiben obenauf */
+  body.anim main { margin-top:400px; margin-bottom:0; padding-bottom:40px; }   /* wird per bgLayout() an die Fensterhöhe angepasst */
+  body.anim main .card { background:rgba(14,22,38,.84); }
+  #cloudView .kbar { display:flex; justify-content:flex-end; max-width:720px; margin:0 auto; padding:0 16px; }
+  #cloudView .kbtn { background:transparent; border:1px solid rgba(255,255,255,.18); color:var(--muted); border-radius:8px; padding:4px 10px; font-size:12.5px; cursor:pointer; }
+  #cloudView .kbtn:hover { color:var(--ink); border-color:rgba(255,255,255,.35); }
   #tour { position:fixed; inset:0; background:rgba(20,40,35,.35); z-index:50; display:flex; align-items:flex-end; justify-content:center; padding:24px; }
   #tour.hidden { display:none; }
   #tourBox { background:#fff; border-radius:14px; padding:18px 20px; max-width:560px; width:100%; box-shadow:0 10px 40px rgba(0,0,0,.25); }
   .tourHi { position:relative; z-index:51; outline:4px solid #f2b705; outline-offset:4px; border-radius:8px; background:#fff; }
 </style>
+<link rel="stylesheet" href="/dunkel.css">
 </head>
 <body>
+<canvas id="cmap"></canvas>
 <header>
   <img src="/logo-56.png" srcset="/logo-56.png 1x, /logo-70.png 1.25x, /logo-84.png 1.5x, /logo-98.png 1.75x, /logo-112.png 2x, /logo-140.png 2.5x, /logo-168.png 3x" alt="CoBiS">
   <h1>CoBiS-Sender</h1>
@@ -164,9 +181,12 @@
       <button id="againBtn" class="primary hidden" onclick="reset()" data-en="Next card">Weitere Karte</button>
     </div>
     <div id="rcWait" class="banner hidden" style="background:#eef3f8;border-color:#c9d9ea"><span data-en="⏳ <b>Waiting for confirmation from CoBiS.</b> As soon as all data has arrived at CoBiS, a message appears here. Until then please do <b>not</b> format the SD card or the hard drive.">⏳ <b>Warte auf Bestätigung von CoBiS.</b> Sobald alle Daten bei CoBiS angekommen sind, erscheint hier ein Hinweis. Bis dahin bitte SD-Karte und Festplatte <b>nicht</b> formatieren.</span></div>
-    <div id="rcOk" class="banner hidden" style="background:#dff1ea;border-color:#9fd3bf;color:#14513f"></div>
+    <div id="rcOk" class="banner hidden" data-s="beide"></div>
     <p class="muted" id="runHint" data-en="You can pause or switch off at any time – next time it continues here.">Anhalten oder Ausschalten ist jederzeit möglich – beim nächsten Start geht es hier weiter.</p>
   </section>
+
+  <!-- Cloud-Animation: alle Stationen, die eigene hervorgehoben; was in der Cloud liegt, sieht der Helfer nicht -->
+  <div id="cloudView"><div class="kbar"><button id="karteBtn" class="kbtn" onclick="karteAusEin()" data-en="Hide animation">Animation ausblenden</button></div></div>
 
   <p class="muted" style="text-align:center">Version <span id="ver"></span> · Update: <span id="upd"></span></p>
 </main>
@@ -202,6 +222,7 @@ function applyLang(){
   if (!source) $("srcPath").textContent = T("– noch nichts gewählt –", "– nothing chosen yet –");
   $("mTitle").textContent = T("Ordner auswählen", "Choose folder");
   if (state) { cloudInfo(); render(); loadHistory(); if (source) preview(source); }
+  if ((typeof karte !== "undefined" && karte && karte.lang !== LANG) || (typeof karteAus !== "undefined" && karteAus)) karteToggle();   // Karte in der neuen Sprache
 }
 function useLang(l){ l = l === "en" ? "en" : "de"; if (l === LANG && document.documentElement.lang === l) return; LANG = l; try { localStorage.setItem("cobisLang", l); } catch(e){} applyLang(); }
 async function chooseLang(l){ try { await api("/api/lang", {lang: l}); } catch(e){} useLang(l); }
@@ -448,7 +469,7 @@ function render(){
     $("stepRc").className = rcBoth ? "done" : (allDone ? "on" : "");
     $("rcWait").classList.toggle("hidden", !(allDone && j.transfer && !rc));
     $("rcOk").classList.toggle("hidden", !rc);
-    $("rcOk").style.background = rcBoth ? "#dff1ea" : "#eef3f8"; $("rcOk").style.borderColor = rcBoth ? "#9fd3bf" : "#c9d9ea"; $("rcOk").style.color = rcBoth ? "#14513f" : "";
+    $("rcOk").dataset.s = rcBoth ? "beide" : "eine";   // Farben im Stil (hell bzw. dunkles Design)
     if (rcBoth) $("rcOk").innerHTML = `✅ <b>${T("Alle Daten sind bei CoBiS doppelt gesichert", "All data is stored twice at CoBiS")}</b> (${esc2(rc.komplett||rc.empfangen)}, ${rc.dateien} ${T("Dateien", "files")}).<br>${T("SD-Karte und Festplatte dürfen jetzt formatiert werden. Danke!", "The SD card and the hard drive may now be formatted. Thank you!")}`;
     else if (rc) $("rcOk").innerHTML = `☑️ <b>${T("Alle Daten sind bei CoBiS angekommen", "All data has arrived at CoBiS")}</b> (${esc2(rc.empfangen)}, ${rc.dateien} ${T("Dateien", "files")}).<br>${T("Die zweite Sicherung bei CoBiS folgt noch. Bis dahin bitte die SD-Karte <b>nicht</b> formatieren – hier erscheint dann ein grüner Hinweis.", "The second backup at CoBiS is still to come. Until then please do <b>not</b> format the SD card – a green message will appear here.")}`;
     document.title = running ? Math.floor(pct)+" % · CoBiS-Sender" : "CoBiS-Sender";
@@ -484,6 +505,46 @@ function tourShow(){
 function tourStart(){ tourI = 0; $("tour").classList.remove("hidden"); tourShow(); }
 function tourGo(d){ const n = tourI + d; if (n >= TOUR().length) return tourEnd(); if (n < 0) return; tourI = n; tourShow(); }
 function tourEnd(){ if (tourEl) tourEl.classList.remove("tourHi"); tourEl = null; $("tour").classList.add("hidden"); try { localStorage.setItem("cobisTourDone","1"); } catch(e){} }
+// ---- Cloud-Animation unten auf der Seite ----
+var karte = null, karteTimer = 0;   // var: applyLang() fragt schon vorher danach
+async function karteTick(){ if (!karte || document.hidden) return; try { karte.update(await api("/api/cloudmap")); } catch(e) {} }
+// Lage im Seitenhintergrund: die Kachel rückt so weit nach unten, dass sie mit dem Fensterrand abschließt;
+// der Platz darüber gehört der Cloud (Mitte des freien Bereichs, Größe passend dazu)
+var bgGap = 400;
+function bgLayout(){
+  var m = document.querySelector("main"), h = document.querySelector("header");
+  if (!m) return;
+  if (!document.body.classList.contains("anim")) { m.style.marginTop = ""; return; }
+  var hh = h ? h.offsetHeight : 80, mh = m.offsetHeight;   // Inhalt ohne Außenabstand
+  bgGap = Math.max(330, Math.min(innerHeight * 0.62, innerHeight - hh - mh - 8));
+  m.style.marginTop = bgGap + "px";
+}
+var KLAY = { bg: true,
+  cloudR: function(){ return Math.max(80, Math.min(170, (bgGap - 70) * 0.34)); },
+  cloudY: function(){ var h = document.querySelector("header"); return (h ? h.offsetHeight : 80) + 14 + bgGap / 2; },
+  stX1: function(){ return (innerWidth - 720) / 2 - 30; },
+  dbY: function(){ return innerHeight * 0.5; } };
+KLAY.top = function(){ var h = document.querySelector("header"); return h ? h.offsetHeight : 80; };
+addEventListener("resize", bgLayout);
+if (window.ResizeObserver) new ResizeObserver(bgLayout).observe(document.querySelector("main"));
+// Animation ausblenden/einblenden (bleibt gemerkt)
+var karteAus = false; try { karteAus = localStorage.getItem("cobisAnimAus") === "1"; } catch(e) {}
+function karteAusEin(){ karteAus = !karteAus; try { localStorage.setItem("cobisAnimAus", karteAus ? "1" : "0"); } catch(e) {} karteToggle(); }
+function karteToggle(){
+  clearInterval(karteTimer);
+  document.body.classList.toggle("anim", !karteAus); bgLayout();
+  $("karteBtn").textContent = karteAus ? T("Animation einblenden", "Show animation") : T("Animation ausblenden", "Hide animation");
+  if (karteAus) { if (karte) { karte.stop(); karte = null; } return; }
+  if (!window.CoBiSKarte) return;
+  if (karte && karte.lang !== LANG) { karte.stop(); karte = null; }
+  if (!karte) { karte = CoBiSKarte.start($("cmap"), {lang: LANG, noframe: true, namesOnly: true, sender: true, lay: KLAY}); karte.lang = LANG; }
+  karteTick(); setTimeout(karteTick, 3000);
+  karteTimer = setInterval(karteTick, 15000);
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) karteTick(); });   // nach Rückkehr gleich frisch
+if (!karteAus) { document.body.classList.add("anim"); bgLayout(); }   // gleich richtig, Seite springt beim Laden nicht
+addEventListener("load", karteToggle);
 </script>
+<script src="/cloudmap.js"></script>
 </body>
 </html>

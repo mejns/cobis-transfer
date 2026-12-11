@@ -143,6 +143,8 @@ func (r *Receiver) fetchSessions(ctx context.Context, rm Remote) ([]*cloudSessio
 	if err != nil {
 		return nil, err
 	}
+	noteKarteRels(rels)
+	now := time.Now()
 	var out []*cloudSession
 	for _, rel := range rels {
 		key := path.Base(rel)
@@ -162,6 +164,7 @@ func (r *Receiver) fetchSessions(ctx context.Context, rm Remote) ([]*cloudSessio
 			}
 		}
 		_, cs.hasReceipt = tree["quittung.json"]
+		noteStatus(readStatus(cs.local), key, now) // Tempo für die Cloud-Karte
 		for p, e := range tree {
 			switch {
 			case strings.HasPrefix(p, "audio/"):
@@ -366,7 +369,7 @@ func (r *Receiver) fetchAudio(ctx context.Context, rm Remote, cs *cloudSession, 
 		return fmt.Errorf("%w: %v", errFileBad, err)
 	}
 	h := sha256.New()
-	err = rm.Get(ctx, path.Join(cs.rel, "audio", e.Flac), io.MultiWriter(f, h))
+	err = rm.Get(ctx, path.Join(cs.rel, "audio", e.Flac), io.MultiWriter(f, h, countWriter{dlMeter}))
 	if err == nil {
 		err = f.Sync()
 	}

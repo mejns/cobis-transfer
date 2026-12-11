@@ -117,7 +117,7 @@ var goSkipCalls = map[string]bool{"logf": true, "event": true, "sevent": true, "
 
 // Meldungen nur für Ralph/Jonas (Empfänger/Beobachter) – bleiben deutsch.
 var goReceiverOnly = []string{"Platte 1 und 2 liegen auf derselben Festplatte", "unbekannte Entscheidung", "CoBiS-Empfänger", "der Beobachter kann den Empfänger",
-	"nicht gefunden"} // errNotFound: interner Marker
+	"der Beobachter hat keinen eigenen Ort", "nicht gefunden"} // errNotFound: interner Marker
 
 func TestGoMessagesTranslated(t *testing.T) {
 	fset := token.NewFileSet()
@@ -174,5 +174,35 @@ func TestGoMessagesTranslated(t *testing.T) {
 			}
 			return true
 		})
+	}
+}
+
+// Die Cloud-Karte (ui/cloudmap.js) läuft auch im Sender: Texte in TR("Deutsch", "English").
+func TestKarteTranslated(t *testing.T) {
+	b, err := os.ReadFile("ui/cloudmap.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(b)
+	src = regexp.MustCompile(`(?s)const STATIONS = \[.*?\];`).ReplaceAllString(src, "")
+	src = regexp.MustCompile(`(?m)(^|\s)//.*$`).ReplaceAllString(src, "$1")
+	lit := "(`[^`]*`|\"(?:[^\"\\\\\\n]|\\\\.)*\"|'(?:[^'\\\\\\n]|\\\\.)*')"
+	tcall := regexp.MustCompile(`\bTR\(\s*` + lit + `\s*,\s*` + lit + `\s*\)`)
+	n := 0
+	for _, m := range tcall.FindAllStringSubmatch(src, -1) {
+		n++
+		if regexp.MustCompile(`[äöüßÄÖÜ]`).MatchString(m[2]) {
+			t.Errorf("cloudmap.js: englische Fassung enthält Umlaute: %s", m[2])
+		}
+	}
+	if n < 5 {
+		t.Errorf("cloudmap.js: nur %d TR-Aufrufe gefunden – Test passt nicht mehr zur Datei", n)
+	}
+	src = tcall.ReplaceAllString(src, `""`)
+	for _, m := range regexp.MustCompile(lit).FindAllString(src, -1) {
+		inner := regexp.MustCompile(`\$\{[^}]*\}`).ReplaceAllString(m[1:len(m)-1], "")
+		if germanRe.MatchString(inner) {
+			t.Errorf("cloudmap.js: Text ohne TR(\"…\", \"…\"): %s", m)
+		}
 	}
 }

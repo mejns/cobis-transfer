@@ -61,6 +61,12 @@ func (e *platzEnv) session(t *testing.T, fp, name string, started time.Time, n, 
 
 func newPlatz(t *testing.T) *platzEnv {
 	e := &platzEnv{tmp: t.TempDir()}
+	rcMu.Lock()
+	rcCache = map[string]struct {
+		r *Receipt
+		t time.Time
+	}{} // Quittungs-Cache ist global (gleiche Ordnernamen in mehreren Testläufen)
+	rcMu.Unlock()
 	e.cloud = filepath.Join(e.tmp, "cloud")
 	e.hdd = filepath.Join(e.tmp, "hdd")
 	os.MkdirAll(filepath.Join(e.cloud, "S10"), 0o755)

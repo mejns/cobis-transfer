@@ -193,7 +193,7 @@ func (r *Receiver) checkLock(cfg RecvConfig, force, eligible bool) (active bool,
 		lock.started = true
 	}
 	lock.mu.Unlock()
-	if startHB {
+	if startHB && !noLockHeartbeat {
 		go r.heartbeat()
 	}
 	if act && ((!wasActive && wasKnown) || force) {
@@ -320,3 +320,6 @@ func releaseLock() {
 		writeLock(ctx, rm, true)
 	}
 }
+
+// noLockHeartbeat: nur in Tests – keine Endlos-Goroutine, die globale Einstellungen liest.
+var noLockHeartbeat = false

@@ -1,0 +1,372 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>CoBiS Cloud – Vorschau 3D</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  html,body{margin:0;height:100%;background:#040a16;color:#cfe3ff;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden}
+  canvas{display:block;width:100vw;height:100vh}
+  #hud{position:fixed;left:16px;bottom:14px;font-size:13px;color:#8fa6c8;display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+  #hud label{display:flex;gap:6px;align-items:center;cursor:pointer}
+  #hud select{background:#0b1020;color:#cfe3ff;border:1px solid #2a3a5a;border-radius:6px;padding:3px 6px}
+  #panel{position:fixed;right:12px;top:12px;bottom:12px;width:230px;overflow:auto;background:rgba(8,14,28,0.78);border:1px solid rgba(120,170,255,0.25);border-radius:10px;padding:8px 10px;font-size:12px;color:#b9cbe6}
+  #panel b{display:block;font-size:13px;color:#dbe8ff;margin:2px 0 6px}
+  #panel label{display:flex;align-items:center;gap:6px;padding:2px 0;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #panel i{display:inline-block;width:9px;height:9px;border-radius:50%;flex:none}
+  #title{position:fixed;left:18px;top:14px;font-size:15px;letter-spacing:.04em;color:#9fd8ff;text-shadow:0 0 8px #2aa8ff}
+  #title small{display:block;font-size:12px;color:#6f86a8;text-shadow:none;letter-spacing:0}
+</style>
+</head>
+<body>
+<div id="title">CoBiS · Cloud-Datenströme<small>Vorschau mit Beispielwerten – Stationen an ihrer echten Lage</small></div>
+<canvas id="c"></canvas>
+<div id="panel"><b>CoBiS-Datenbank lädt herunter</b>
+<label style="gap:8px"><input type="range" id="dlr" min="0" max="15" step="0.5" value="6.5" style="flex:1"><span id="dlv">6,5 MB/s</span></label>
+<b style="margin-top:10px">Stationen laden hoch (Test)</b><div id="plist"></div></div>
+<div id="hud">
+  <label><input type="checkbox" id="recv" checked> CoBiS-Datenbank lädt herunter</label>
+  <label><input type="checkbox" id="s7" checked> S7 lädt hoch</label>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/topojson-client@3/dist/topojson-client.min.js"></script>
+<script>
+const STATIONS = [
+ ["S1","Greifswalder Oie",13.92,54.25],["S2","Mellum",8.15,53.72],["S3","Geltinger Birk",9.98,54.75],
+ ["S4","Helgoland",7.89,54.18],["S5","Hallig Süderoog",8.60,54.43],["S6","Fehmarn",11.10,54.47],
+ ["S7","Dithmarscher Speicherkoog",8.85,54.10],["S8","Amrum",8.35,54.65],["S9","Borkum",6.70,53.58],
+ ["S10","Spiekeroog",7.72,53.77],["S11","Norderney",7.15,53.71],["S12","Sylt Süd",8.28,54.78],
+ ["S13","Skagen",10.59,57.72],["S14","Nigehörn",8.38,53.94],["S15","Darß",12.50,54.45],
+ ["S16","Kap Arkona",13.43,54.68],["S17","Hiddensee",13.10,54.55],["S18","Kieler Ort",10.18,54.37],
+ ["S19","Markgrafenheide",12.15,54.20],["S20","Saaremaa",22.05,58.25],["S21","St. Peter-Böhl",8.60,54.29],
+ ["S22","Usedom",14.10,53.95],["S23","Bottsand",10.38,54.43],["S25","Trischen",8.68,54.05],
+ ["S26","Husum",9.05,54.48],["S32","Alfsee",7.98,52.50]
+];
+const HUES = [0,200,48,280,125,330,175,25,235,90,305,150,258];   // ganzer Farbkreis, Nachbarn weit auseinander
+const hueOf = c => HUES[STATIONS.findIndex(s=>s[0]===c) % HUES.length];
+const DEMO = { S4:{up:2.4,gb:30}, S5:{up:1.1,gb:40}, S7:{up:3.0,gb:4}, S10:{up:0,gb:0.5} };
+// CoBiS dort, wo gerade heruntergeladen wird (Rechner mit der Sperre) – hier Freiburg
+const RECV = {name:"CoBiS-Datenbank", ort:"Freiburg", lon:7.85, lat:47.99, mb:6.5};
+
+// ---- feste Ansicht von Süden, Erde gekrümmt (überhöht, damit man die Wölbung sieht) ----
+const RE=19;                                       // Erdradius in Kartengrad-Einheiten (echte 57,3 → überhöht)
+const D2R=Math.PI/180;
+// Kamera folgt langsam den Stationen, die gerade senden (Mittelpunkt + Zoom)
+const cam={lon:9.5, lat:54.2, F:0};
+let LAT0=cam.lat, LON0=cam.lon, sP0, cP0;
+function camFrame(){ LAT0=cam.lat; LON0=cam.lon; sP0=Math.sin(LAT0*D2R); cP0=Math.cos(LAT0*D2R); }
+camFrame();
+const cv=document.getElementById("c"), ctx=cv.getContext("2d");
+let W,H,DPR,F,F0,CX,CY;
+const PITCH=0.78, DIST=14;
+function world(lon,lat,h=0){
+  const ph=lat*D2R, dl=(lon-LON0)*D2R, cp=Math.cos(ph), sp=Math.sin(ph), k=57.3/RE;   // Winkel überhöht
+  const ph2=LAT0*D2R+(ph-LAT0*D2R)*k, dl2=dl*k, c2=Math.cos(ph2), s2=Math.sin(ph2);
+  const e=RE*c2*Math.sin(dl2), n=RE*(s2*cP0-c2*sP0*Math.cos(dl2)), u=RE*(s2*sP0+c2*cP0*Math.cos(dl2))-RE;
+  return [e, u+h, n];
+}
+function proj([x,h,z]){
+  const d = DIST + z*Math.cos(PITCH) - h*Math.sin(PITCH), s = F/d;
+  return [CX + x*s, CY - (z*Math.sin(PITCH) + h*Math.cos(PITCH))*s, s];
+}
+function resize(){
+  DPR=Math.min(2,devicePixelRatio||1); W=innerWidth; H=innerHeight;
+  cv.width=W*DPR; cv.height=H*DPR; ctx.setTransform(DPR,0,0,DPR,0,0);
+  F0=Math.min(W*1.05,H*1.65); if(!cam.F) cam.F=F0*2.2; F=cam.F; CX=W*0.5; CY=H*0.62;
+}
+addEventListener("resize",resize); resize();
+let coast=null, land=null;
+// Rechteck-Zuschnitt (Sutherland–Hodgman) in Länge/Breite
+function clipRing(ring, x0,x1,y0,y1){
+  const edges=[[p=>p[0]>=x0,(a,b)=>[x0,a[1]+(b[1]-a[1])*(x0-a[0])/(b[0]-a[0])]],[p=>p[0]<=x1,(a,b)=>[x1,a[1]+(b[1]-a[1])*(x1-a[0])/(b[0]-a[0])]],
+               [p=>p[1]>=y0,(a,b)=>[a[0]+(b[0]-a[0])*(y0-a[1])/(b[1]-a[1]),y0]],[p=>p[1]<=y1,(a,b)=>[a[0]+(b[0]-a[0])*(y1-a[1])/(b[1]-a[1]),y1]]];
+  let out=ring; for(const [inside,cut] of edges){ const inp=out; out=[]; if(!inp.length) break;
+    for(let i=0;i<inp.length;i++){ const cur=inp[i], prev=inp[(i+inp.length-1)%inp.length];
+      if(inside(cur)){ if(!inside(prev)) out.push(cut(prev,cur)); out.push(cur); } else if(inside(prev)) out.push(cut(prev,cur)); } }
+  return out; }
+fetch("https://cdn.jsdelivr.net/npm/world-atlas@2/countries-50m.json").then(r=>r.json())
+  .then(t=>{ coast=topojson.mesh(t,t.objects.countries).coordinates
+     .map(l=>l.filter(([lo,la])=>lo>2&&lo<27&&la>46.5&&la<60.5)).filter(l=>l.length>1);
+     land=[]; for(const f of topojson.feature(t,t.objects.land).features){
+       const polys=f.geometry.type==="Polygon"?[f.geometry.coordinates]:f.geometry.coordinates;
+       for(const poly of polys){ const r=clipRing(poly[0],1,28,45.5,61.5); if(r.length>2) land.push(r); } } }).catch(()=>{});
+
+const ST = STATIONS.map(([c,n,lon,lat])=>{ const d=DEMO[c]||{up:0,gb:0}; return {c,n,lon,lat,h:hueOf(c),up:d.up,gb:d.gb,on:true,acc:0}; });
+document.getElementById("s7").onchange=e=>{ST.find(s=>s.c==="S7").on=e.target.checked};
+document.getElementById("dlr").oninput=e=>{ RECV.mb=+e.target.value; document.getElementById("recv").checked=RECV.mb>0;
+  document.getElementById("dlv").textContent=RECV.mb.toLocaleString("de-DE")+" MB/s"; };
+// Testschalter je Station: zuschalten = lädt mit zufälligem Tempo hoch, Daten in der Cloud wachsen
+document.getElementById("plist").innerHTML = ST.map((s,i)=>`<label><input type="checkbox" data-i="${i}" ${s.up>0&&s.on?"checked":""}><i style="background:hsl(${s.h},100%,60%);box-shadow:0 0 6px hsl(${s.h},100%,60%)"></i>${s.c} ${s.n}</label>`).join("");
+document.getElementById("plist").addEventListener("change", e=>{ const s=ST[+e.target.dataset.i]; if(!s) return;
+  if (e.target.checked){ s.on=true; if(!s.up) s.up=Math.round((0.6+Math.random()*3.4)*10)/10; if(!s.gb) s.gb=1.5; }
+  else { s.up=0; }
+  if (s.c==="S7") document.getElementById("s7").checked=e.target.checked; });
+let mouse=null; cv.addEventListener("mousemove",e=>mouse=[e.clientX,e.clientY]); cv.addEventListener("mouseleave",()=>mouse=null);
+
+// ---- Cloud: Plasma-Sonne als runde Kugel ----
+// Cloud schwebt nördlich über den sendenden Stationen; Größe auf dem Bildschirm bleibt gleich
+const SPH = {lon:0, lat:0, h:0, r:0};
+function placeCloud(){ const q=F0/F; SPH.lon=cam.lon+0.4*q; SPH.lat=cam.lat+2.4*q; SPH.h=2.6*q; SPH.r=1.0*q; }
+const mix=()=>{ const tot=ST.reduce((a,s)=>a+s.gb,0)||1; const m=ST.filter(s=>s.gb>0).map(s=>[s.h,s.gb/tot]); return m.length?m:[[200,1]]; };
+const pick=m=>{ let r=Math.random(); for(const [h,w] of m){ if((r-=w)<=0) return h; } return m[0][0]; };
+let M=mix();
+// Sonnensturm-Schwaden: Teilchen leben kurz, folgen einem wirbelnden Strömungsfeld, lösen sich auf
+const PL=[], NPL=600;   // weniger Schwaden
+function spawn(h, a, r){ return {a: a??Math.random()*6.283, r: r??Math.sqrt(Math.random())*0.95, life:0,
+  max:2+Math.random()*5, sz:0.07+Math.random()*0.18, h:h??pick(M), seed:Math.random()*100}; }
+for(let i=0;i<NPL;i++){ const p=spawn(); p.life=Math.random()*p.max; PL.push(p); }
+// Datenpunkte: jedes ankommende Paket wird ein Punkt, der in der Cloud mitkreist und später
+// zur CoBiS-Datenbank wieder hinauswandert
+const DP=[];
+// Punkte liegen räumlich in der Kugel (Breite, Länge, Abstand vom Mittelpunkt) und drehen um eine schräge Achse
+const newDP=(h,ph,el,r)=>({h, ph, el, r, tr:0.35+Math.cbrt(Math.random())*0.62, v:0.45+Math.random()*0.5, z:Math.random()*9, sz:0.6+Math.pow(Math.random(),2)*1.3,
+  tel:Math.asin(Math.random()*2-1)});   // Ziel-Breite: neue Punkte verteilen sich über die ganze Kugel
+const rndDP=h=>{ const u=Math.random()*2-1; return newDP(h, Math.random()*6.283, Math.asin(u), Math.cbrt(Math.random())*0.95); };
+for(let i=0;i<1400;i++) DP.push(rndDP(pick(M)));
+const TILT=0.38;   // Achse leicht zur Kamera geneigt
+const FX=[];       // weiches Aufleuchten an der Eintrittsstelle
+let FLASH=0, HOV=0, DBPULSE=0;
+const DBP=[];   // gerade angekommene Punkte kreisen kurz um die Datenbank und sinken dann hinein   // HOV: Maus über der Cloud (weich hervorgehoben)       // kurzes Aufleuchten der ganzen Kugel, wenn Daten ankommen
+// organische Verformung: Radius je Richtung, wandert mit der Zeit (kein perfekter Kreis)
+const defm=a=>1+0.035*Math.sin(2*a+T*0.55)+0.025*Math.sin(3*a-T*0.8+1.3)+0.015*Math.sin(5*a+T*1.25+0.4);
+// Bildschirmpunkt (relativ zum Mittelpunkt) → Lage auf der Vorderseite der Kugel
+function dpFromScreen(h, dx, dy, rs, r){
+  const x=dx/(r*rs), y2=-dy/(r*rs), z2=Math.sqrt(Math.max(0,1-x*x-y2*y2));
+  const y=y2*Math.cos(TILT)+z2*Math.sin(TILT), z=-y2*Math.sin(TILT)+z2*Math.cos(TILT);
+  const d=newDP(h, Math.atan2(z,x), Math.asin(Math.max(-1,Math.min(1,y))), r); d.fin=0.35; return d; }
+function dpPos(d, c0, rs){       // → Bildschirm x, y, Tiefe (−1 hinten … +1 vorne)
+  const ce=Math.cos(d.el), x=ce*Math.cos(d.ph), y=Math.sin(d.el), z=ce*Math.sin(d.ph);
+  const y2=y*Math.cos(TILT)-z*Math.sin(TILT), z2=y*Math.sin(TILT)+z*Math.cos(TILT);
+  const wob=1+0.04*Math.sin(T*1.7+d.ph*3+d.z);
+  const k=defm(Math.atan2(-y2,x));
+  return [c0[0]+x*d.r*rs*wob*k, c0[1]-y2*d.r*rs*wob*k, z2]; }
+const SPR=new Map();   // weiche Leucht-Sprites je Farbton
+function sprite(h){ if(SPR.has(h)) return SPR.get(h); const c=document.createElement("canvas"); c.width=c.height=64;
+  const g=c.getContext("2d"), gr=g.createRadialGradient(32,32,0,32,32,32);
+  gr.addColorStop(0,`hsla(${h},100%,70%,1)`); gr.addColorStop(0.35,`hsla(${h},100%,55%,0.45)`); gr.addColorStop(1,`hsla(${h},100%,45%,0)`);
+  g.fillStyle=gr; g.fillRect(0,0,64,64); SPR.set(h,c); return c; }
+// Ströme
+const FL=[];
+// Kontrollpunkt: Mitte, quer zur Verbindung ausgelenkt (bend ±) – Fäden biegen sich verschieden
+const ctrl=(a,c,bend)=>{ const mx=(a[0]+c[0])/2, my=(a[1]+c[1])/2, dx=c[0]-a[0], dy=c[1]-a[1]; return [mx - dy*bend, my + dx*bend - Math.hypot(dx,dy)*0.08]; };
+// Fäden schwingen leicht (jede Biegung pendelt langsam um ihren Grundwert)
+const bendOf=th=>th.bend + 0.14*Math.sin(T*th.wsp + th.wph) + 0.05*Math.sin(T*th.wsp*2.3 + th.wph*1.7);
+const qb=(a,b,c,t)=>{ const u=1-t; return [u*u*a[0]+2*u*t*b[0]+t*t*c[0], u*u*a[1]+2*u*t*b[1]+t*t*c[1]]; };
+
+let last=performance.now(), T=0, MT=0;
+function frame(now){
+  const dt=Math.min(.05,(now-last)/1000); last=now; T+=dt;
+  for(const s of ST) if(s.on&&s.up>0) s.gb+=s.up*dt*0.02;              // Demo: hochgeladenes kommt in die Cloud
+  if (document.getElementById("recv").checked){ const tot=ST.reduce((a,s)=>a+s.gb,0)||1;
+    for(const s of ST) s.gb=Math.max(0, s.gb - RECV.mb*dt*0.02*s.gb/tot); }   // … und geht anteilig zur Datenbank
+  if (T-MT>1){ M=mix(); MT=T; }
+  // Kamera: Ziel = sendende Stationen (sonst alle mit Daten in der Cloud), weich nachführen
+  { let act=ST.filter(s=>s.on&&s.up>0); if(!act.length) act=ST.filter(s=>s.gb>0); if(!act.length) act=ST;
+    const lo=act.map(s=>s.lon), la=act.map(s=>s.lat);
+    const tl=(Math.min(...lo)+Math.max(...lo))/2, tb=(Math.min(...la)+Math.max(...la))/2;
+    const span=Math.max((Math.max(...lo)-Math.min(...lo))*0.6, Math.max(...la)-Math.min(...la), 1.0);
+    const tF=Math.max(F0*0.9, Math.min(F0*4, F0*2.6/span));
+    const k=Math.min(1,dt*0.35); cam.lon+=(tl-cam.lon)*k; cam.lat+=(tb-0.2-cam.lat)*k; cam.F+=(tF-cam.F)*k;
+    F=cam.F; camFrame(); placeCloud(); }
+  ctx.globalCompositeOperation="source-over";
+  ctx.fillStyle="rgba(4,10,22,0.40)"; ctx.fillRect(0,0,W,H);   // Meer: tiefes Blau
+
+  // Bodenraster + Küste
+  ctx.lineWidth=1; ctx.strokeStyle="rgba(40,110,255,0.06)";
+  for(let lo=2;lo<=26;lo+=2){ ctx.beginPath(); for(let la=46.5;la<=60;la+=0.5){ const p=proj(world(lo,la)); la===46.5?ctx.moveTo(p[0],p[1]):ctx.lineTo(p[0],p[1]); } ctx.stroke(); }
+  for(let la=47;la<=60;la+=1){ ctx.beginPath(); for(let lo=2;lo<=26;lo+=0.5){ const p=proj(world(lo,la)); lo===2?ctx.moveTo(p[0],p[1]):ctx.lineTo(p[0],p[1]); } ctx.stroke(); }
+  // Land als ruhige, dunkle Fläche (vereinfachte Karte statt nur Linien)
+  if (land){ ctx.save(); ctx.filter="blur(1.6px)"; ctx.fillStyle="rgba(26,40,52,0.55)"; ctx.beginPath();
+    for(const r of land) r.forEach(([lo,la],i)=>{ const p=proj(world(lo,la)); i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]); });
+    ctx.fill("evenodd"); ctx.restore(); }
+  if (coast){ ctx.save(); ctx.filter="blur(0.7px)"; ctx.lineJoin="round"; ctx.strokeStyle="rgba(70,160,255,0.22)"; ctx.beginPath();
+    for(const l of coast) l.forEach(([lo,la],i)=>{ const p=proj(world(lo,la)); i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]); }); ctx.stroke(); ctx.restore(); }
+
+  const c0=proj(world(SPH.lon,SPH.lat,SPH.h)), rs=SPH.r*c0[2];
+  ctx.globalCompositeOperation="lighter";
+  // Lichtfleck am Boden
+  { const g0=proj(world(SPH.lon,SPH.lat,0)), rx=rs*1.4, ry=rx*0.35;
+    const g=ctx.createRadialGradient(g0[0],g0[1],0,g0[0],g0[1],rx);
+    g.addColorStop(0,`hsla(${M[0][0]},100%,55%,0.16)`); g.addColorStop(1,"rgba(0,0,0,0)");
+    ctx.fillStyle=g; ctx.save(); ctx.translate(g0[0],g0[1]); ctx.scale(1,ry/rx); ctx.beginPath(); ctx.arc(0,0,rx,0,6.283); ctx.fill(); ctx.restore(); }
+
+  // Station → Cloud: endet am Rand der Kugel und geht dort in die wirbelnden Teilchen über
+  for(const s of ST){ if(!s.on||!s.up) continue; s.acc+=dt*s.up*4.0;
+    while(s.acc>=1){ s.acc-=1; const p=proj(world(s.lon,s.lat,0));   // mehr MB/s → mehr und schnellere Teilchen, gestreut
+      const toC=Math.atan2(p[1]-c0[1], p[0]-c0[0]);              // Eintritt auf der Seite der Station
+      // Eintritt überall auf der Vorderseite der Kugel
+      if(!s.th) s.th=Array.from({length:7},()=>({ang:Math.random()*6.283, rr:0.35+Math.sqrt(Math.random())*0.6, sp:(Math.random()-.5)*0.25, bend:(Math.random()-.5)*0.7, wph:Math.random()*6.283, wsp:0.35+Math.random()*0.5}));
+      const th=s.th[Math.floor(Math.random()*s.th.length)];
+      FL.push({k:"up", sx:p[0], sy:p[1], ang:th.ang+(Math.random()-.5)*0.06, rr:th.rr, th, bo:(Math.random()-.5)*0.04, t:0, v:(0.10+s.up*0.09)*(0.65+Math.random()*0.7), h:s.h, mb:s.up}); } }
+  const rn=proj(world(RECV.lon,RECV.lat,0)), on=document.getElementById("recv").checked;
+  // liegt der Empfänger außerhalb des Bildes: am Rand zeigen, mit Richtung
+  let rdir=""; if (rn[1]>H-80){ rn[1]=H-80; rdir=" ↓"; } if (rn[0]<90){ rn[0]=90; rdir=" ←"; } if (rn[0]>W-90){ rn[0]=W-90; rdir=" →"; }
+  if (on){ RECV.acc=(RECV.acc||0)+dt*RECV.mb*2.2;
+    while(RECV.acc>=1 && DP.length){ RECV.acc-=1;
+      // ein Punkt verlässt die Cloud – bevorzugt einer am Rand auf der Seite der Datenbank
+      const toR=Math.atan2(rn[1]-c0[1], rn[0]-c0[0]); let bi=0, bs=-9, bp=null;
+      for(let n=0;n<14;n++){ const i=Math.floor(Math.random()*DP.length), q=dpPos(DP[i],c0,rs);
+        const sc=q[2]+DP[i].r+Math.cos(Math.atan2(q[1]-c0[1],q[0]-c0[0])-toR); if(sc>bs){bs=sc;bi=i;bp=q;} }
+      const d=DP.splice(bi,1)[0];
+      FL.push({k:"down", sx:bp[0], sy:bp[1], t:0, v:(0.10+RECV.mb*0.05)*(0.65+Math.random()*0.7), h:d.h, mb:RECV.mb}); } }
+  // Fäden: feine, ruhige Linien von jeder sendenden Station in die Kugel; die Pakete laufen darauf
+  for(const s of ST){ if(!s.on||!s.up||!s.th) continue; const p0=proj(world(s.lon,s.lat,0));
+    for(const th of s.th){ th.ang+=dt*th.sp*0.2;
+      const k=defm(-th.ang), c=[c0[0]+Math.cos(th.ang)*rs*th.rr*k, c0[1]+Math.sin(th.ang)*rs*th.rr*k], a=[p0[0],p0[1]];
+      const b=ctrl(a,c,bendOf(th));
+      const g=ctx.createLinearGradient(a[0],a[1],c[0],c[1]);
+      g.addColorStop(0,`hsla(${s.h},100%,60%,${0.05+0.03*Math.min(3,s.up)})`); g.addColorStop(0.85,`hsla(${s.h},100%,65%,${0.10+0.04*Math.min(3,s.up)})`); g.addColorStop(1,`hsla(${s.h},100%,70%,0)`);
+      ctx.strokeStyle=g; ctx.lineWidth=0.8; ctx.beginPath(); ctx.moveTo(a[0],a[1]);
+      ctx.quadraticCurveTo(b[0],b[1],c[0],c[1]); ctx.stroke(); } }
+  for(let i=FL.length-1;i>=0;i--){ const f=FL[i]; f.t+=dt*f.v;
+    let a,c; const rim=f.k==="up" ? [c0[0]+Math.cos(f.ang)*rs*f.rr*defm(-f.ang), c0[1]+Math.sin(f.ang)*rs*f.rr*defm(-f.ang)] : null;
+    if (f.k==="up"){ a=[f.sx,f.sy]; c=rim; } else { a=[f.sx,f.sy]; c=[rn[0],rn[1]-14]; }
+    if (f.k==="down") c=[rn[0],rn[1]];   // Ziel: der Datenbank-Punkt
+    const b=ctrl(a,c,f.th ? bendOf(f.th)+f.bo : 0.12);
+    if (f.t>=1){ FL.splice(i,1);
+      if (f.k==="up"){   // wird ein Punkt in der Cloud – vorne an der Stelle, wo der Strom ankommt
+        DP.push(dpFromScreen(f.h, (c[0]-c0[0])/defm(-f.ang), (c[1]-c0[1])/defm(-f.ang), rs, 0.97));
+        FX.push({x:c[0], y:c[1], h:f.h, t:0}); FLASH=Math.min(0.6, FLASH+0.05);
+        const j=Math.floor(Math.random()*PL.length); PL[j]=spawn(f.h, f.ang, 0.92); }
+      else { DBP.push({h:f.h, a:Math.random()*6.283, r:16+Math.random()*10, t:0}); DBPULSE=Math.min(1,DBPULSE+0.15); }   // landet in der Datenbank
+      continue; }
+    const al = f.k==="up" ? Math.min(1,f.t*8) : Math.min(1,f.t*8,(1-f.t)*6);
+    // leuchtender Strich (schneller = länger); kurz vor dem Ziel zieht er sich zu einem Punkt zusammen
+    const ln=(0.02+Math.min(0.05,f.mb*0.008)), endK = f.k==="up" ? Math.min(1,(1-f.t)/0.18) : Math.min(1,f.t/0.18);
+    const p=qb(a,b,c,f.t), r=qb(a,b,c,Math.max(0,f.t-ln*endK));
+    ctx.strokeStyle=`hsla(${f.h},100%,64%,${0.85*al})`; ctx.lineWidth=1.3; ctx.lineCap="round";
+    ctx.shadowColor=`hsl(${f.h},100%,55%)`; ctx.shadowBlur=9;
+    ctx.beginPath(); ctx.moveTo(r[0],r[1]); ctx.lineTo(p[0],p[1]); ctx.stroke();
+    if (endK<1){ ctx.fillStyle=`hsla(${f.h},100%,70%,${(1-endK)*al})`; ctx.beginPath(); ctx.arc(p[0],p[1],1+1.6*(1-endK),0,6.283); ctx.fill(); } }
+  ctx.shadowBlur=0;
+
+  // Kugel aus Sonnensturm-Schwaden (kein harter Rand)
+  FLASH=Math.max(0,FLASH-dt*0.5);
+  HOV += ((mouse && Math.hypot(mouse[0]-c0[0], mouse[1]-c0[1]) < rs*1.15 ? 1 : 0) - HOV)*Math.min(1,dt*4);
+  if (HOV>0.01){ const hg=ctx.createRadialGradient(c0[0],c0[1],rs*0.3,c0[0],c0[1],rs*1.45);
+    hg.addColorStop(0,`hsla(${M[0][0]},100%,70%,${0.08*HOV})`); hg.addColorStop(0.7,`hsla(${M[0][0]},100%,60%,${0.05*HOV})`); hg.addColorStop(1,"rgba(0,0,0,0)");
+    ctx.fillStyle=hg; ctx.beginPath(); ctx.arc(c0[0],c0[1],rs*1.45,0,6.283); ctx.fill(); }
+  const halo=ctx.createRadialGradient(c0[0],c0[1],rs*0.2,c0[0],c0[1],rs*1.7);
+  halo.addColorStop(0,`hsla(${M[0][0]},100%,${45+FLASH*30}%,${0.10+FLASH*0.35})`); halo.addColorStop(1,"rgba(0,0,0,0)");
+  ctx.fillStyle=halo; ctx.beginPath(); ctx.arc(c0[0],c0[1],rs*1.7,0,6.283); ctx.fill();
+  for(let i=0;i<PL.length;i++){ const p=PL[i];
+    p.life+=dt; if(p.life>p.max){ PL[i]=spawn(); continue; }
+    // Strömungsfeld: Grunddrehung + Wirbel, die sich langsam verschieben
+    const w = 0.55*(1.25-p.r) + 0.9*Math.sin(3*p.a + T*0.45 + p.seed) * 0.35;
+    // Ausläufer: in wandernden Sektoren treibt es Schwaden nach außen (hängen raus, verwirbeln, vergehen)
+    const flare = Math.pow(Math.max(0, Math.sin(2*p.a + T*0.28 + 0.7*Math.sin(T*0.13))), 4)*0.55;
+    const vr = 0.22*Math.sin(2*p.a - T*0.35 + p.r*7 + p.seed*0.3) + 0.08*Math.cos(5*p.a + T*0.8) + (p.r>0.75 ? flare : 0);
+    p.a += dt*(w + (p.r>1 ? 0.35*Math.sin(T*0.9+p.seed) : 0)); p.r = Math.min(1.6, Math.max(0.03, p.r + dt*vr*0.6));
+    if (p.r>1.3) p.life += dt*2.5;                          // weit draußen lösen sich Schwaden auf
+    const f = Math.sin(Math.PI*p.life/p.max);              // ein- und ausblenden
+    const k=defm(-p.a), x=c0[0]+Math.cos(p.a)*p.r*rs*k, y=c0[1]+Math.sin(p.a)*p.r*rs*k;
+    if (HOV>0.01 && mouse){ const dd=Math.hypot(x-mouse[0],y-mouse[1]); if(dd<rs*0.45) p.a+=dt*0.6*HOV*(1-dd/(rs*0.45)); }   // Schwaden verwirbeln unter der Maus
+    const sz=rs*p.sz*(0.6+0.5*f)*(p.r>1?1.4:1), al=0.05*f*(0.35+0.65*Math.min(1,p.r))*(p.r>1.1?0.8:1);
+    ctx.globalAlpha=al; ctx.drawImage(sprite(p.h), x-sz, y-sz, sz*2, sz*2);
+  }
+  ctx.globalAlpha=1;
+  // ganz leichter Kern in der Mitte
+  { const pul=0.85+0.15*Math.sin(T*0.8), sz=rs*0.32*pul; ctx.globalAlpha=0.16;
+    ctx.drawImage(sprite(M[0][0]), c0[0]-sz, c0[1]-sz, sz*2, sz*2); ctx.globalAlpha=0.10;
+    ctx.drawImage(sprite(48), c0[0]-sz*0.45, c0[1]-sz*0.45, sz*0.9, sz*0.9); ctx.globalAlpha=1; }
+  // Datenpunkte kreisen mit (innen schneller), wie in der ersten Plasma-Sonne
+  // Punktezahl passend zur Datenmenge halten: zu viele blenden aus, zu wenige blenden ein
+  // je Station so viele Punkte, wie ihrem Datenanteil entspricht (Ankommendes verdrängt dafür ältere derselben Farbe)
+  { const target=Math.min(3000, Math.round(500+ST.reduce((a,s)=>a+s.gb,0)*18));
+    const cnt=new Map(); for(const d of DP) if(!d.die) cnt.set(d.h,(cnt.get(d.h)||0)+1);
+    for(const [h,w] of M){ const want=target*w, have=cnt.get(h)||0;
+      if (have>want*1.08+3){ let n=Math.min(6,Math.ceil((have-want)*dt*2)); for(let k=0;k<DP.length&&n>0;k++){ const d=DP[k]; if(d.h===h&&!d.die){ d.die=1; n--; } } }
+      else if (have<want*0.92-3){ const n=Math.min(6,Math.ceil((want-have)*dt*2)); for(let k=0;k<n;k++){ const d=rndDP(h); d.fin=0; DP.push(d); } } }
+    const hs=new Set(M.map(m=>m[0])); for(const d of DP) if(!hs.has(d.h) && !d.die) d.die=1; }
+  for(let i=DP.length-1;i>=0;i--){ const d=DP[i];
+    if (d.die){ d.die-=dt*0.6; if(d.die<=0){ DP.splice(i,1); continue; } }
+    if (d.fin!==undefined && d.fin<1) d.fin=Math.min(1,d.fin+dt*0.7);
+    d.ph += dt*d.v*(1.35-d.r)*(0.8+0.4*Math.cos(d.el)); d.r += (d.tr-d.r)*Math.min(1,dt*0.25);
+    d.el += (d.tel-d.el)*Math.min(1,dt*0.18) + dt*0.08*Math.sin(T*0.5+d.z);   // verteilt sich + leichter Wirbel
+    if (d.el>1.5) d.el=1.5; if (d.el<-1.5) d.el=-1.5;
+    let [x,y,z]=dpPos(d,c0,rs), fr=(z+1)/2;                // vorne größer und heller, hinten matt
+    let near=0;   // Maus: Punkte in der Nähe weichen leicht aus und leuchten auf
+    if (HOV>0.01 && mouse){ const dx=x-mouse[0], dy=y-mouse[1], dd=Math.hypot(dx,dy), R=rs*0.38;
+      if (dd<R && dd>0.1){ near=(1-dd/R)*HOV; const push=near*near*4; x+=dx/dd*push; y+=dy/dd*push; } }
+    d.sx=x; d.sy=y; d.sf=fr;
+    const fade=(d.fin===undefined?1:d.fin)*(d.die||1);
+    ctx.fillStyle=`hsla(${d.h},100%,${42+fr*18+HOV*6+near*6}%,${(0.08+0.38*fr*fr)*fade*(1+0.25*HOV)+near*0.08})`;   // Mitte nicht weiß
+    ctx.beginPath(); ctx.arc(x,y,(0.7+fr*2.0)*d.sz*(1+near*0.15),0,6.283); ctx.fill();   // leicht unterschiedlich groß
+  }
+  // feine Struktur: manche Punkte derselben Station sind mit hauchdünnen Linien verbunden
+  ctx.lineWidth=0.6;
+  for(let i=0;i<DP.length;i+=3){ const d=DP[i]; if(d.sx===undefined) continue;
+    if(d.nb===undefined || !DP[d.nb] || DP[d.nb].h!==d.h){ d.nb=Math.floor(Math.random()*DP.length); continue; }
+    const e=DP[d.nb]; if(e.sx===undefined) continue;
+    const dist=Math.hypot(d.sx-e.sx,d.sy-e.sy); if(dist>rs*0.28 || dist<2) { if(Math.random()<0.02) d.nb=undefined; continue; }
+    const al=0.10*Math.min(d.sf,e.sf)*(1-dist/(rs*0.28));
+    ctx.strokeStyle=`hsla(${d.h},100%,70%,${al})`; ctx.beginPath(); ctx.moveTo(d.sx,d.sy); ctx.lineTo(e.sx,e.sy); ctx.stroke(); }
+  // Eintreffen: die Stelle leuchtet kurz weich auf (kein Ring)
+  for(let i=FX.length-1;i>=0;i--){ const e=FX[i]; e.t+=dt*1.6; if(e.t>=1){FX.splice(i,1);continue}
+    const sz=rs*(0.18+0.12*e.t); ctx.globalAlpha=0.35*Math.sin(Math.PI*e.t);
+    ctx.drawImage(sprite(e.h), e.x-sz, e.y-sz, sz*2, sz*2); }
+  ctx.globalAlpha=1;
+  // Stationen: nur Punkte; Name bei Upload oder beim Darüberfahren
+  ctx.globalCompositeOperation="source-over";
+  let hover=null, best=12;
+  const pts=ST.map(s=>{ const p=proj(world(s.lon,s.lat,0)); if(mouse){ const d=Math.hypot(mouse[0]-p[0],mouse[1]-p[1]); if(d<best){best=d;hover=s;} } return {s,x:p[0],y:p[1]}; });
+  for(const o of pts){ const s=o.s, act=s.on&&s.up>0, pul=act?1+0.25*Math.sin(T*4+o.x):1;
+    ctx.shadowColor=`hsl(${s.h},100%,60%)`; ctx.shadowBlur=act?18:6;
+    ctx.fillStyle=act?`hsl(${s.h},100%,62%)`:`hsla(${s.h},70%,58%,0.7)`;
+    ctx.beginPath(); ctx.arc(o.x,o.y,(act?4.5:2.6)*pul,0,6.283); ctx.fill(); }
+  ctx.shadowBlur=0; ctx.textAlign="left"; ctx.font="12px system-ui,sans-serif";
+  const used=[];
+  const place=(o,w,h)=>{ for(const [dx,dy] of [[-w/2,22],[9,18],[-w-9,18],[9,-3],[-w-9,-3],[-w/2,40],[9,38],[-w-9,38],[-w/2,-20]]){
+      const r=[o.x+dx,o.y+dy-12,w,h]; if(!used.some(u=>r[0]<u[0]+u[2]&&r[0]+r[2]>u[0]&&r[1]<u[1]+u[3]&&r[1]+r[3]>u[1])){used.push(r);return [o.x+dx,o.y+dy];} } return [o.x+9,o.y-3]; };
+  for(const o of pts){ const s=o.s; if(!(s.on&&s.up>0) && s!==hover) continue;
+    const t1=s.c+" "+s.n, t2=s.on&&s.up>0 ? s.up.toLocaleString("de-DE")+" MB/s" : (s.gb>0?"fertig":"");
+    const w=Math.max(ctx.measureText(t1).width, ctx.measureText(t2).width), pos=place(o,w,t2?28:14);
+    ctx.fillStyle=`hsla(${s.h},100%,78%,0.95)`; ctx.fillText(t1,pos[0],pos[1]);
+    if(t2){ ctx.fillStyle="rgba(170,195,230,0.75)"; ctx.fillText(t2,pos[0],pos[1]+15); } }
+
+  // Beschriftung Cloud + CoBiS
+  ctx.textAlign="center"; ctx.font="600 14px system-ui,sans-serif"; ctx.fillStyle="rgba(235,244,255,0.95)";
+  ctx.shadowColor="#9fd8ff"; ctx.shadowBlur=10; ctx.fillText("CoBiS-Cloud",c0[0],c0[1]-rs-24); ctx.shadowBlur=0;
+  ctx.font="12px system-ui,sans-serif"; ctx.fillStyle="rgba(170,195,230,0.85)";
+  ctx.fillText(ST.reduce((a,s)=>a+s.gb,0).toLocaleString("de-DE",{maximumFractionDigits:1})+" GB von 1 TB",c0[0],c0[1]-rs-8);
+  // CoBiS-Datenbank als leuchtender Punkt; ankommende Punkte kreisen kurz darum und sinken hinein
+  DBPULSE=Math.max(0,DBPULSE-dt*0.8);
+  ctx.globalCompositeOperation="lighter";
+  for(let i=DBP.length-1;i>=0;i--){ const q=DBP[i]; q.t+=dt*0.55; if(q.t>=1){DBP.splice(i,1);continue}
+    q.a+=dt*(2.2+3*q.t); const rr=q.r*(1-q.t*q.t);
+    const x=rn[0]+Math.cos(q.a)*rr, y=rn[1]+Math.sin(q.a)*rr*0.55;           // flache Bahn: liegt auf der Karte
+    ctx.fillStyle=`hsla(${q.h},100%,68%,${0.9*(1-q.t*0.6)})`; ctx.beginPath(); ctx.arc(x,y,2.2*(1-q.t*0.5),0,6.283); ctx.fill(); }
+  { const pr=7+3*DBPULSE+(on?Math.sin(T*3)*0.8:0); const sz=pr*4; ctx.globalAlpha=on?0.55+0.35*DBPULSE:0.25;
+    ctx.drawImage(sprite(165), rn[0]-sz, rn[1]-sz, sz*2, sz*2); ctx.globalAlpha=1;
+    ctx.fillStyle=on?"#c8fff0":"rgba(200,255,240,0.5)"; ctx.beginPath(); ctx.arc(rn[0],rn[1],pr*0.55,0,6.283); ctx.fill();
+    // eigenes Zeichen der Datenbank: zwei flache, langsam drehende Ringe (Stationen sind nur Punkte)
+    ctx.lineWidth=1; ctx.setLineDash([5,4]);
+    for(const [rx,sp,al] of [[20,0.5,0.55],[29,-0.3,0.35]]){ ctx.lineDashOffset=T*sp*20;
+      ctx.strokeStyle=`rgba(90,255,210,${(on?1:0.4)*al})`; ctx.beginPath(); ctx.ellipse(rn[0],rn[1],rx,rx*0.42,0,0,6.283); ctx.stroke(); }
+    ctx.setLineDash([]); }
+  ctx.globalCompositeOperation="source-over";
+  ctx.shadowColor="#3dffc8"; ctx.shadowBlur=8; ctx.fillStyle=on?"#bfffee":"rgba(190,255,238,0.5)"; ctx.font="600 14px system-ui,sans-serif";
+  ctx.fillText(RECV.name,rn[0],rn[1]+34); ctx.shadowBlur=0;
+  ctx.font="12px system-ui,sans-serif"; ctx.fillStyle="rgba(170,195,230,0.8)";
+  ctx.fillText((on ? RECV.ort+" · lädt "+RECV.mb.toLocaleString("de-DE")+" MB/s" : RECV.ort+" · pausiert")+rdir, rn[0], rn[1]+50);
+  ctx.textAlign="left";
+  // Maus über der Cloud: Anteile der Stationen an den Daten darin
+  if (mouse && Math.hypot(mouse[0]-c0[0], mouse[1]-c0[1]) < rs*1.15){
+    const tot=ST.reduce((a,s)=>a+s.gb,0)||1, rows=ST.filter(s=>s.gb>0).sort((a,b)=>b.gb-a.gb);
+    const w=320, h=34+rows.length*20, x=Math.min(W-w-12, mouse[0]+16), y=Math.max(12, mouse[1]-h/2);
+    ctx.fillStyle="rgba(8,14,28,0.88)"; ctx.strokeStyle="rgba(120,170,255,0.35)"; ctx.lineWidth=1;
+    ctx.beginPath(); ctx.roundRect(x,y,w,h,8); ctx.fill(); ctx.stroke();
+    ctx.font="600 13px system-ui,sans-serif"; ctx.fillStyle="#dbe8ff"; ctx.fillText("In der CoBiS-Cloud", x+12, y+20);
+    ctx.font="12px system-ui,sans-serif";
+    rows.forEach((s,i)=>{ const yy=y+40+i*20;
+      ctx.shadowColor=`hsl(${s.h},100%,60%)`; ctx.shadowBlur=8; ctx.fillStyle=`hsl(${s.h},100%,62%)`;
+      ctx.beginPath(); ctx.arc(x+17, yy-4, 4.5, 0, 6.283); ctx.fill(); ctx.shadowBlur=0;
+      ctx.fillStyle="#cfe3ff"; ctx.fillText(s.c+" "+s.n, x+30, yy);
+      ctx.textAlign="right"; ctx.fillStyle="rgba(170,195,230,0.9)";
+      ctx.fillText(s.gb.toLocaleString("de-DE",{maximumFractionDigits:1})+" GB · "+Math.round(100*s.gb/tot)+" %", x+w-12, yy); ctx.textAlign="left"; });
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

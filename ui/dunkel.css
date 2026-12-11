@@ -1,0 +1,76 @@
+/* CoBiS – dunkles Design (ab 0.9.12) für Sender, Empfänger und Beobachter.
+   Wird nach den Stilen der Seite geladen und überschreibt nur Farben; Abstände und Aufbau bleiben.
+   Farben passend zur Cloud-Animation (Nachtblau, Türkis der CoBiS-Datenbank). */
+:root { --bg:#070d1a; --card:#0e1626; --ink:#dbe6f5; --muted:#8fa1b8; --accent:#22a389; --accent2:#33c2a4;
+        --warn:#e3a54e; --bad:#f07167; --line:#1f2c42; --blue:#6aa6ea; color-scheme:dark; }
+body { background:var(--bg); color:var(--ink); }
+a { color:#7cc8ff; }
+
+/* Kopfzeile */
+header { background:#0b1424; border-bottom:1px solid var(--line); }
+header button { background:rgba(255,255,255,.06); color:#dbe6f5; border:1px solid #2a3a55; }
+header button.on { background:var(--accent); color:#04130f; border-color:var(--accent); }
+header a { color:#9fd8ff; }
+#hdrHelp { background:var(--accent); color:#04130f; }
+.seg2 { border-color:#2a3a55; } .seg2 button { border:0; }
+
+/* Flächen, Linien, Eingaben */
+.card, .tile, .st, .cq, .topbar, .mini div, .ctab { background:var(--card); border-color:var(--line); }
+input[type=text], select { background:#0a1220; color:var(--ink); border:1px solid #2a3a55; }
+input[type=text]::placeholder { color:#5f708a; }
+button { background:#1a2538; color:var(--ink); }
+button:hover { background:#223049; }
+button.primary { background:var(--accent); color:#04130f; }
+button.primary:hover { background:var(--accent2); }
+.path { background:#0a1220; color:#cfe0f5; }
+.grip > div { background:#2a3a55; }
+.modal { background:rgba(0,0,0,.6); }
+.list { border-color:var(--line); }
+.list div { border-bottom-color:#18233a; }
+.list div:hover { background:#14203a; }
+.xbtn { color:#7d8ea6; } .xbtn:hover { color:var(--bad); background:none; }
+.kz, .st h3 .code { color:#fff; }
+
+/* Empfänger: Kacheln, Zustände, Tabellen */
+.tile.run { border-color:#24456e; } .tile.warn { border-color:#6b4b1c; } .tile.ok { border-color:#1d5b4c; } .tile.one { border-color:#46602a; }
+.tg { background:#18233a; color:var(--muted); }
+.run .tg { background:#14294a; color:var(--blue); } .warn .tg { background:#3a2a12; color:var(--warn); } .ok .tg { background:#0f3329; color:var(--accent2); }
+.ft.wt.warn { color:var(--warn); }
+#wartSum { background:#33260f; color:#f2c27c; }
+#bkBanner[data-s=gelb] { background:#33260f; color:#f2c27c; } #bkBanner[data-s=rot] { background:#3a1715; color:#ffb3ad; } #bkBanner[data-s=grau] { background:#18233a; color:var(--ink); }
+#offline { background:#3a1715 !important; color:#ffb3ad !important; }
+#busy { color:#9fd8ff !important; }
+.sess2, .sess { border-top-color:#18233a; }
+.sess:hover, .gr:hover { background:#13203a; }
+.sby .tile { background:#0b1322; }
+.gr { border-top-color:#1f2c42; }
+.ctab th { background:#0b1322; border-bottom-color:var(--line); }
+.ctab td { border-bottom-color:#18233a; }
+.ctab tr.grp td { background:#0c1526; }
+.ev, .ev2 { border-bottom-color:#18233a; }
+.bar { background:#18233a; }
+.b1 > div { background:#4b6d96; } .b2 > div { background:#3c7a68; } .b3 > div { background:#6a5d93; }   /* blass, Stationen bleiben kräftig */
+.chip { background:#18233a; color:var(--muted); }
+.chip.ok { background:#0f3329; color:var(--accent2); } .chip.run { background:#14294a; color:var(--blue); }
+.chip.warn { background:#3a2a12; color:var(--warn); } .chip.bad { background:#3a1715; color:var(--bad); }
+.mini .code { background:#2d4f47; }
+
+/* Sender: Fortschritt, Hinweise, Schritte */
+.segA { background:#13302a; } .segB { background:#142640; }
+.bar2 { background:#18233a; } .bar2 .bConv { background:#2b5f51; }
+.sw[style*="#bfe0d3"] { background:#2b5f51 !important; }
+.banner { background:#2c2310; border-color:#5f4a1c; }
+.banner[style*="#eef3f8"] { background:#12203a !important; border-color:#2a4168 !important; }
+.banner[style*="#dff1ea"], #rcOk[data-s=beide] { background:#0f3329 !important; border-color:#1d6b56 !important; color:#bff0de !important; }
+#rcOk[data-s=eine] { background:#12203a; border-color:#2a4168; color:var(--ink); }
+.banner[style*="#f6f8f7"] { background:#0b1322 !important; }
+.error { background:#3a1715; border-color:#6e2a25; color:#ffb3ad; }
+.steps span { background:#18233a; color:var(--muted); }
+.steps span.on { background:var(--accent); color:#04130f; }
+.steps span.done { background:#0f3329; color:var(--accent2); }
+#tour { background:rgba(0,0,0,.55); }
+#tourBox { background:var(--card); color:var(--ink); }
+.tourHi { background:var(--card); }
+
+/* Cloud-Animation: ohne eigenen Rand, sie zeichnet selbst einen Rahmen */
+.karte { background:#040a16; }

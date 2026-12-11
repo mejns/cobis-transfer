@@ -213,6 +213,8 @@ type statusMeta struct {
 	Helper      string `json:"helfer,omitempty"`
 	Fingerprint string `json:"fingerabdruck"`
 	Recorder    string `json:"rekorder_praefix,omitempty"`
+	// erstes Einlesen der Karte im Sender (RFC3339) – spätester möglicher Wartungszeitpunkt
+	Eingelesen string `json:"eingelesen,omitempty"`
 }
 
 type statusFile struct {
@@ -560,8 +562,14 @@ func (j *Job) run(ctx context.Context, src string, cfg Config) error {
 	saveSession(fp, sessionDir, src)
 	setSessionTotal(fp, len(wavs))
 	j.set(func(s *JobStatus) { s.SessionID = fp })
+	cfgMu.Lock()
+	started := loadSessions()[fp].Started
+	cfgMu.Unlock()
 	j.mu.Lock()
 	j.meta = statusMeta{Station: cfg.StationCode, StationName: cfg.StationName, Helper: cfg.Helper, Fingerprint: fp, Recorder: prefix}
+	if !started.IsZero() {
+		j.meta.Eingelesen = started.Format(time.RFC3339)
+	}
 	j.mu.Unlock()
 
 	statePath := filepath.Join(sessionDir, "state.jsonl")

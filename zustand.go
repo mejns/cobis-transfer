@@ -459,7 +459,7 @@ func saveRecvSettings(c RecvConfig, code string, force bool, nachfolge string) e
 	recvCfgMu.Lock()
 	defer recvCfgMu.Unlock()
 	old := loadRecvConfig()
-	c.Cloud, c.InboxDir = old.Cloud, old.InboxDir
+	c.Cloud, c.InboxDir, c.Ort = old.Cloud, old.InboxDir, old.Ort
 	if code = strings.TrimSpace(code); code != "" {
 		a, err := parseCode(code)
 		if err != nil {

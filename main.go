@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-const appVersion = "0.9.11"
+const appVersion = "0.9.12"
 const (
 	portHelper   = 47831
 	portReceiver = 47832
@@ -100,6 +100,21 @@ func main() {
 		w.Write(b)
 	})
 	mux.HandleFunc("/logo.png", serveLogo)
+	// Cloud-Animation und dunkles Design (ab 0.9.12) liegen im Programm (kein Internet nötig)
+	for f, typ := range map[string]string{"cloudmap.js": "text/javascript; charset=utf-8", "dunkel.css": "text/css; charset=utf-8"} {
+		f, typ := f, typ
+		mux.HandleFunc("/"+f, func(w http.ResponseWriter, r *http.Request) {
+			b, _ := uiFS.ReadFile("ui/" + f)
+			w.Header().Set("Content-Type", typ)
+			w.Header().Set("Cache-Control", "no-store")
+			w.Write(b)
+		})
+	}
+	if isRecv {
+		mux.HandleFunc("/api/cloudmap", apiKarte)
+	} else {
+		mux.HandleFunc("/api/cloudmap", apiKarteSender)
+	}
 	mux.HandleFunc("/favicon.png", serveLogo)
 	mux.HandleFunc("/api/pickdir", func(w http.ResponseWriter, r *http.Request) {
 		var req struct{ Title, Start string }
@@ -157,7 +172,7 @@ func main() {
 		mux.HandleFunc("/api/recv/state", func(w http.ResponseWriter, r *http.Request) {
 			snap := recv.Snapshot()
 			rc := loadRecvConfig()
-			snap["config"] = map[string]any{"platte1": rc.Disk1, "platte2": rc.Disk2, "cloud_ok": !rc.Cloud.Empty(), "cloud_host": hostOf(rc.Cloud.URL), "cloud_user": rc.Cloud.User}
+			snap["config"] = map[string]any{"platte1": rc.Disk1, "platte2": rc.Disk2, "cloud_ok": !rc.Cloud.Empty(), "cloud_host": hostOf(rc.Cloud.URL), "cloud_user": rc.Cloud.User, "ort": rc.Ort}
 			snap["version"] = appVersion
 			snap["update"] = updateStatus()
 			okJSON(w, snap)
@@ -206,6 +221,38 @@ func main() {
 				return
 			}
 			go recv.scanOnce()
+			okJSON(w, nil)
+		})
+		mux.HandleFunc("/api/recv/ort", func(w http.ResponseWriter, r *http.Request) {
+			if observer {
+				errJSON(w, fmt.Errorf("der Beobachter hat keinen eigenen Ort auf der Karte"))
+				return
+			}
+			var req Standort
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				errJSON(w, err)
+				return
+			}
+			if err := setOrt(req); err != nil {
+				errJSON(w, err)
+				return
+			}
+			go recv.karteTick()
+			okJSON(w, nil)
+		})
+		mux.HandleFunc("/api/recv/wartung", func(w http.ResponseWriter, r *http.Request) {
+			var req struct {
+				Station string `json:"station"`
+				Datum   string `json:"datum"` // JJJJ-MM-TT, leer = Eintrag entfernen
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				errJSON(w, err)
+				return
+			}
+			if err := setWartung(req.Station, req.Datum); err != nil {
+				errJSON(w, err)
+				return
+			}
 			okJSON(w, nil)
 		})
 		mux.HandleFunc("/api/recv/decide", func(w http.ResponseWriter, r *http.Request) {
@@ -260,6 +307,11 @@ func guard(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host := r.Host
 		if !(strings.HasPrefix(host, "127.0.0.1:") || strings.HasPrefix(host, "localhost:")) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		// Aktionen ohne Body nur per POST (sonst per <img src=…> von fremden Seiten auslösbar)
+		if r.Method != http.MethodPost && (r.URL.Path == "/api/quit" || r.URL.Path == "/api/stop" || r.URL.Path == "/api/recv/uebernehmen") {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}

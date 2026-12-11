@@ -1,0 +1,175 @@
+package main
+
+// Wartung der Stationen (alle 6 Monate): von Hand eingetragene Wartungstage, gemeinsam für
+// Empfänger und Beobachter in der Cloud (.cobis/wartung.json). Ein eingetragener Tag geht in
+// der Anzeige vor die Schätzung aus den Daten (letzte Aufnahme / Einlesen der Karte).
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path"
+	"regexp"
+	"sync"
+	"time"
+)
+
+type Wartung struct {
+	Datum string `json:"datum"` // JJJJ-MM-TT
+	Von   string `json:"von"`   // Rechner
+	Zeit  string `json:"zeit"`  // eingetragen am (RFC3339)
+}
+
+const wartungPath = ".cobis/wartung.json"
+
+var (
+	wartungMu    sync.Mutex
+	wartungSetMu sync.Mutex
+	wartungCache = map[string]Wartung{}
+	wartungSeen  bool // wartung.json schon einmal aus der Cloud gelesen
+)
+
+func wartungSnapshot() map[string]Wartung {
+	wartungMu.Lock()
+	defer wartungMu.Unlock()
+	out := make(map[string]Wartung, len(wartungCache))
+	for k, v := range wartungCache {
+		out[k] = v
+	}
+	return out
+}
+
+// wartungStart: einmalige Übernahme der Spalte „Datum letzte Wartung“ aus der Tabelle
+// „CoBiS_Standorte_potentielle Standorte_Kontaktpersonen“ (Stand 10.12.2026). Wird nur
+// verwendet, solange es in der Cloud noch keine wartung.json gibt.
+var wartungStart = map[string]string{
+	"S1": "2026-10-30", "S2": "2026-10-13", "S3": "2026-07-18", "S4": "2026-11-26",
+	"S5": "2026-12-08", "S7": "2026-06-18", "S9": "2026-06-16", "S10": "2026-11-14",
+	"S11": "2026-10-15", "S20": "2026-10-19", "S23": "2026-10-15",
+}
+
+// refreshWartung: eingetragene Wartungstage aus der Cloud lesen (in jeder Runde). Gibt es
+// noch keine, wird die Übernahme aus der Tabelle angelegt.
+func refreshWartung(ctx context.Context, rm Remote) {
+	var b bytes.Buffer
+	err := rm.Get(ctx, wartungPath, &b)
+	var m map[string]Wartung
+	switch {
+	case errors.Is(err, errNotFound) || os.IsNotExist(err):
+		// nur anlegen, wenn sicher keine Datei da ist (Ordner lesbar, ohne wartung.json) und
+		// dieser Rechner noch nie eine gelesen hat – ein einzelnes 404 überschreibt nichts
+		wartungMu.Lock()
+		seen := wartungSeen
+		wartungMu.Unlock()
+		if seen || !wartungAbsent(ctx, rm) {
+			return
+		}
+		m = wartungSeed()
+		if out, err := json.MarshalIndent(m, "", "  "); err == nil {
+			putAtomic(ctx, rm, wartungPath, out) // best effort; sonst nächste Runde
+		}
+	case err != nil:
+		return // Netz: alten Stand behalten
+	default:
+		if json.Unmarshal(b.Bytes(), &m) != nil {
+			return
+		}
+		if m == nil {
+			m = map[string]Wartung{}
+		}
+		wartungMu.Lock()
+		wartungSeen = true
+		wartungMu.Unlock()
+	}
+	wartungMu.Lock()
+	wartungCache = m
+	wartungMu.Unlock()
+}
+
+// wartungSeed: Übernahme aus der Tabelle als Startstand.
+func wartungSeed() map[string]Wartung {
+	m := map[string]Wartung{}
+	for st, d := range wartungStart {
+		m[st] = Wartung{Datum: d, Von: "Tabelle (Übernahme 10.12.2026)", Zeit: "2026-12-10T15:00:00+01:00"}
+	}
+	return m
+}
+
+// wartungAbsent: .cobis ist lesbar und enthält keine wartung.json.
+func wartungAbsent(ctx context.Context, rm Remote) bool {
+	es, err := rm.List(ctx, path.Dir(wartungPath))
+	if err != nil {
+		return errors.Is(err, errNotFound) || os.IsNotExist(err) // Ordner gibt es noch gar nicht
+	}
+	for _, e := range es {
+		if !e.Dir && e.Name == path.Base(wartungPath) {
+			return false
+		}
+	}
+	return true
+}
+
+var reDatum = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
+var reStation = regexp.MustCompile(`^S\d{1,3}$`)
+
+// setWartung: Wartungstag einer Station eintragen (datum leer: Eintrag entfernen).
+func setWartung(station, datum string) error {
+	if !reStation.MatchString(station) {
+		return fmt.Errorf("unbekannte Station")
+	}
+	if datum != "" {
+		if _, err := time.Parse("2006-01-02", datum); !reDatum.MatchString(datum) || err != nil {
+			return fmt.Errorf("Datum bitte als TT.MM.JJJJ")
+		}
+		if datum > time.Now().Format("2006-01-02") {
+			return fmt.Errorf("Wartungstag liegt in der Zukunft")
+		}
+	}
+	cfg := loadRecvConfig()
+	if cfg.Cloud.Empty() {
+		return fmt.Errorf("Cloud nicht eingerichtet")
+	}
+	rm, err := openRemote(cfg.Cloud)
+	if err != nil {
+		return err
+	}
+	wartungSetMu.Lock() // nur das Eintragen serialisieren – die Anzeige wartet nicht aufs Netz
+	defer wartungSetMu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	// frisch lesen, ändern, schreiben (Ralph und Jonas können eintragen)
+	var m map[string]Wartung
+	var b bytes.Buffer
+	if err := rm.Get(ctx, wartungPath, &b); err == nil {
+		if json.Unmarshal(b.Bytes(), &m) != nil {
+			return fmt.Errorf("wartung.json in der Cloud unlesbar")
+		}
+	} else if errors.Is(err, errNotFound) || os.IsNotExist(err) {
+		if wartungAbsent(ctx, rm) {
+			m = wartungSeed() // noch keine Datei: mit der Übernahme aus der Tabelle beginnen
+		} else {
+			return fmt.Errorf("Wartungstage in der Cloud gerade nicht lesbar – bitte später nochmal")
+		}
+	} else {
+		return err
+	}
+	if m == nil {
+		m = map[string]Wartung{}
+	}
+	if datum == "" {
+		delete(m, station)
+	} else {
+		m[station] = Wartung{Datum: datum, Von: hostName(), Zeit: time.Now().Format(time.RFC3339)}
+	}
+	out, _ := json.MarshalIndent(m, "", "  ")
+	if err := putAtomic(ctx, rm, wartungPath, out); err != nil {
+		return err
+	}
+	wartungMu.Lock()
+	wartungCache, wartungSeen = m, true
+	wartungMu.Unlock()
+	return nil
+}

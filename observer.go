@@ -8,7 +8,8 @@ package main
 //   .cobis/verlauf.jsonl    – kompletter Verlauf (Ereignisse)
 // Der Beobachter (Jonas, „CoBiS-Beobachter.exe“) liest das plus die
 // status.json der Helfer direkt aus der Cloud. Er lädt nichts herunter und
-// löscht nichts; er braucht keine Platten.
+// löscht nichts; er braucht keine Platten. Schreiben darf er nur die Wartungstage
+// (.cobis/wartung.json, siehe wartung.go).
 
 import (
 	"bufio"
@@ -188,6 +189,8 @@ func (r *Receiver) observeOnce() {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 
+	refreshWartung(ctx, rm)
+
 	// 1. Ralphs Stand
 	var info RalphInfo
 	var buf bytes.Buffer
@@ -237,6 +240,7 @@ func (r *Receiver) observeOnce() {
 			var sb bytes.Buffer
 			if rm.Get(ctx, path.Join(rel, "status.json"), &sb) == nil {
 				json.Unmarshal(sb.Bytes(), &st)
+				noteStatus(st, key, time.Now()) // Tempo für die Cloud-Karte
 			}
 			inCloud := 0
 			for p := range listTree(ctx, rm, path.Join(rel, "audio"), 4) {
@@ -252,6 +256,9 @@ func (r *Receiver) observeOnce() {
 				}
 				s.Note = "noch nicht bei Ralph angekommen"
 				sess[key] = s
+			}
+			if st.Eingelesen != "" {
+				s.Eingelesen = st.Eingelesen
 			}
 			if st.Phase != "" {
 				s.HelperPhase, s.HelperUpdate = st.Phase, st.Updated
