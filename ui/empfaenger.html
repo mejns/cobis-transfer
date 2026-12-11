@@ -449,6 +449,7 @@ function more(g, keys, text){   // Schlagwortzeile, aufklappbar zur Erklärung
 function sessBlock(s, st){
   const tot = s.dateien_gesamt||0, up = s.hochgeladen || s.angekommen || 0, [cls] = sstate(s);
   const head = `<div class="sub">Aufnahmen <b style="color:var(--ink)">${esc(d10(s.erste_aufnahme)||"?")} – ${esc(d10(s.letzte_aufnahme)||"?")}</b> · ${nf(tot)} Dateien · ${fmtBytes(s.flac_bytes_gesichert||0)} gesichert${s.helfer? " · "+esc(s.helfer):""}</div>`;
+  if (cls === "ok" && s.extern) return `<div class="sess2" data-p="${esc(s.ordner||"")}" title="Ordner öffnen">${head}${more(s.key+"-ok", "außerhalb übertragen ✓", "Die Daten kamen außerhalb des Tools (z. B. per OneDrive); von Hand als erledigt markiert, das Tool hat sie nicht selbst geprüft." + (state.beobachter ? "" : ` <a href="#" class="ext" data-k="${esc(s.key)}" data-undo="1">Markierung zurücknehmen</a>`))}</div>`;
   if (cls === "ok") return `<div class="sess2" data-p="${esc(s.ordner||"")}" title="Ordner öffnen">${head}${more(s.key+"-ok", "Platte 1 ✓ · Platte 2 ✓ · Quittung ✓", "Auf Platte 2 seit " + (st.p2?dmhm(st.p2):"?") + " · Quittung gesendet " + (st.p1?dmhm(st.p1):"?") + " · in der Cloud gelöscht")}</div>`;
   const keys = [], foot = [];
   if (s.aktualisiert_helfer && s.phase_helfer!=="done") { keys.push("● " + ago(s.aktualisiert_helfer)); foot.push("Helfer meldet sich "+ago(s.aktualisiert_helfer)+(s.version_helfer ? " · Sender "+esc(s.version_helfer) : "")); }
@@ -458,6 +459,9 @@ function sessBlock(s, st){
   if (pl) foot.push(esc(pl));
   if (s.unbrauchbar > 0) keys.push("⚠ " + nf(s.unbrauchbar) + " unbrauchbar");
   foot.push("repariert "+s.repariert+" · unbrauchbar "+s.unbrauchbar);
+  // Daten außerhalb des Tools übertragen (z. B. OneDrive): von Hand als erledigt markieren
+  if (s.phase_helfer==="done" && !s.komplett && !state.beobachter)
+    foot.push(`<a href="#" class="ext" data-k="${esc(s.key)}">Außerhalb des Tools übertragen? Als erledigt markieren</a>`);
   let warn = "";
   const [, tag] = sstate(s);
   if (tag==="gesichert (1 Kopie)") warn = "Liegt erst auf einer Platte. Die zweite Kopie entsteht beim Abgleich, sobald beide Platten stecken.";
@@ -494,7 +498,7 @@ function groupBlock(list, stamps){
   const rows = list.slice().sort((a,b)=>bySk(a.erste_aufnahme, b.erste_aufnahme)).map(s => {
     const t = s.dateien_gesamt||0, u = s.hochgeladen||s.angekommen||0, [, tag] = sstate(s);
     const pc = n => t ? Math.min(100, Math.round(100*n/t)) + " %" : "–";
-    return `<div class="gr" data-p="${esc(s.ordner||"")}" title="Ordner öffnen"><span>${esc(d10(s.erste_aufnahme)||"?")} – ${esc(d10(s.letzte_aufnahme)||"?")}</span><span>${nf(t)} Dateien</span><span>Helfer ${u>=t&&t?"✓":pc(u)}</span><span>P1 ${pc(s.gesichert1||0)}</span><span>P2 ${pc(s.gesichert2||0)}</span><span class="gt">${esc(tag)}</span></div>`;
+    return `<div class="gr" data-p="${esc(s.ordner||"")}" title="Ordner öffnen"><span>${esc(d10(s.erste_aufnahme)||"?")} – ${esc(d10(s.letzte_aufnahme)||"?")}</span><span>${nf(t)} Dateien</span><span>Helfer ${u>=t&&t?"✓":pc(u)}</span><span>P1 ${pc(s.gesichert1||0)}</span><span>P2 ${pc(s.gesichert2||0)}</span><span class="gt">${esc(tag)}</span></div>` + (s.phase_helfer==="done" && !s.komplett && !state.beobachter ? `<div class="ft" style="margin:0 0 4px 8px"><a href="#" class="ext" data-k="${esc(s.key)}">Außerhalb übertragen? Als erledigt markieren</a></div>` : "");
   }).join("");
   return `<div class="sess2 grp"><div class="sub">Aufnahmen <b style="color:var(--ink)">${esc(d10(first)||"?")} – ${esc(d10(last)||"?")}</b> · ${list.length} Übertragungen · ${nf(tot)} Dateien · ${fmtBytes(b)} gesichert${helfer? " · "+esc(helfer):""}</div>
     ${prow("beim Helfer", up, tot, "b1")}
@@ -573,6 +577,14 @@ function renderWartSum(byStation){
   $("wartSum").innerHTML = due.length ? "🔧 Wartung fällig: " + due.map(([d,c]) => `<b>${esc(c)} ${esc(SNAME[c]||"")}</b> ` + (d < 0 ? "seit " + (-d) + " Tagen überfällig" : "in " + d + " Tagen")).join(" · ") : "";
 }
 document.addEventListener("click", async ev => {
+  const x = ev.target.closest && ev.target.closest(".ext"); if (!x) return;
+  ev.preventDefault(); ev.stopPropagation();
+  const undo = !!x.dataset.undo;
+  if (!confirm(undo ? "Markierung „außerhalb übertragen“ zurücknehmen? Danach zählt das Tool die Übertragung wieder normal."
+    : "Diese Übertragung als erledigt markieren?\n\nNur wenn die Daten auf anderem Weg (z. B. OneDrive) vollständig auf beiden Platten liegen. Das Tool zählt sie dann nicht mehr, und der Helfer bekommt keine Quittung (sein Sender wartet weiter auf Bestätigung).")) return;
+  try { await api("/api/recv/extern", {key: x.dataset.k, zurueck: undo}); poll(); } catch(e) { alert(e.message); }
+});
+document.addEventListener("click", async ev => {
   const a = ev.target.closest && ev.target.closest(".wed"); if (!a) return;
   ev.preventDefault(); ev.stopPropagation();
   const st = a.dataset.st, cur = ((state.wartung||{})[st]||{}).datum || "";
@@ -617,7 +629,7 @@ function renderTiles(sessions, evs){
   $("secData").textContent = tiles.length ? "Übertragungen" : "Übertragungen – gerade keine";
   $("standby").innerHTML = sby.join(""); $("secSby").classList.toggle("hidden", !sby.length);
   document.querySelectorAll("#standby details.gd").forEach(d => { if (openG.has(d.dataset.g)) d.open = true; });
-  $("stations").querySelectorAll(".sess2:not(.grp)").forEach(el => el.onclick = (ev) => { if (ev.target.closest && ev.target.closest("details.more, .wed")) return; el.dataset.p && openFolder(el.dataset.p); });
+  $("stations").querySelectorAll(".sess2:not(.grp)").forEach(el => el.onclick = (ev) => { if (ev.target.closest && ev.target.closest("details.more, .wed, .ext")) return; el.dataset.p && openFolder(el.dataset.p); });
   $("stations").querySelectorAll(".gr").forEach(el => el.onclick = (ev) => { ev.stopPropagation(); el.dataset.p && openFolder(el.dataset.p); });
   renderWartSum(byStation);
   const known = new Set(Object.keys(byStation));

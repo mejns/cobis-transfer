@@ -87,3 +87,32 @@ func TestUpUnknownOldSender(t *testing.T) {
 		t.Fatalf("fertig: %v", mbs)
 	}
 }
+
+func TestMarkExtern(t *testing.T) {
+	tmp := t.TempDir()
+	appDir = tmp
+	initLoggerForTest()
+	r := &Receiver{sessions: map[string]*RecvSession{
+		"S10_a": {Key: "S10_a", Station: "S10", HelperPhase: "done", TotalFiles: 6423, Secured1: 25},
+		"S10_b": {Key: "S10_b", Station: "S10", HelperPhase: "convert"},
+	}}
+	lock.mu.Lock()
+	lock.known, lock.active, lock.released = true, true, false
+	lock.mu.Unlock()
+	defer func() { lock.mu.Lock(); lock.known, lock.active = false, false; lock.mu.Unlock() }()
+	if err := r.markExtern("S10_b", false); err == nil {
+		t.Fatal("laufende Übertragung markiert")
+	}
+	if err := r.markExtern("S10_a", false); err != nil {
+		t.Fatal(err)
+	}
+	if s := r.sessions["S10_a"]; !s.Extern || !s.Complete {
+		t.Fatalf("nicht markiert: %+v", s)
+	}
+	if err := r.markExtern("S10_a", true); err != nil {
+		t.Fatal(err)
+	}
+	if s := r.sessions["S10_a"]; s.Extern || s.Complete {
+		t.Fatalf("nicht zurückgenommen: %+v", s)
+	}
+}

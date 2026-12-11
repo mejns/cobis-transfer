@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-const appVersion = "0.9.13"
+const appVersion = "0.9.14"
 const (
 	portHelper   = 47831
 	portReceiver = 47832
@@ -238,6 +238,25 @@ func main() {
 				return
 			}
 			go recv.karteTick()
+			okJSON(w, nil)
+		})
+		mux.HandleFunc("/api/recv/extern", func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodPost {
+				errJSON(w, fmt.Errorf("nur POST"))
+				return
+			}
+			var req struct {
+				Key     string `json:"key"`
+				Zurueck bool   `json:"zurueck"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				errJSON(w, err)
+				return
+			}
+			if err := recv.markExtern(req.Key, req.Zurueck); err != nil {
+				errJSON(w, err)
+				return
+			}
 			okJSON(w, nil)
 		})
 		mux.HandleFunc("/api/recv/wartung", func(w http.ResponseWriter, r *http.Request) {

@@ -142,6 +142,7 @@
     <div id="resumeBanner" class="banner hidden"></div>
     <div id="rcList"></div>
     <div id="histBox" class="hidden" style="margin-bottom:18px">
+      <div id="wartHint" class="banner hidden"></div>
       <h2 data-en="Previous transfers">Bisherige Übertragungen</h2>
       <div id="histList"></div>
     </div>
@@ -357,6 +358,7 @@ async function loadHistory(){
   try {
     const list = await api("/api/history");
     $("histBox").classList.toggle("hidden", !list.length);
+    wartHint(list);
     $("newTitle").textContent = list.length ? T("Neue SD-Karte übertragen", "Transfer a new SD card") : T("SD-Karte wählen", "Choose SD card");
     const cfgTr = state && state.config && state.config.cloud_ok;
     $("histList").innerHTML = list.slice(0,6).map(h => {
@@ -379,6 +381,23 @@ async function loadHistory(){
     $("histList").querySelectorAll("button[data-tr]").forEach(b => b.onclick = () => resumeTr(b.dataset.tr));
     $("histList").querySelectorAll("button[data-hide]").forEach(b => b.onclick = async () => { try { await api("/api/history/hide", {ID:b.dataset.hide}); loadHistory(); } catch(e){ alert(e.message); } });
   } catch(e) {}
+}
+// Wartung alle 6 Monate: die zuletzt eingelesene Karte je Station gilt als letzte Wartung.
+// Nach dem fertigen Hochladen ein Hinweis auf den nächsten Termin; ist er überschritten, beim Start ein Hinweis.
+function wartHint(list){
+  const pd = t => { const m = /(\d{1,2})\.(\d{1,2})\.(\d{4})/.exec(t||""); return m ? new Date(+m[3], +m[2]-1, +m[1]) : null; };
+  const last = {};
+  for (const h of list) { const d = pd(h.gestartet); const k = h.station_code || h.station; if (d && (!last[k] || d > last[k].d)) last[k] = {d, h}; }
+  const fmt = d => d.toLocaleDateString(LANG === "en" ? "en-GB" : "de-DE", {day:"2-digit", month:"2-digit", year:"numeric"});
+  const out = [], now = new Date();
+  for (const k in last) {
+    const {d, h} = last[k], next = new Date(d); next.setMonth(next.getMonth() + 6);
+    const name = esc2(h.station || k);
+    if (now >= next) out.push(`<b>🔧 ${T("Wartung fällig", "Maintenance due")}</b> – ${name}: ${T("letzte Karte eingelesen am", "last card read on")} ${fmt(d)} – ${T("bitte den Rekorder warten (Karte tauschen, Akkus laden).", "please service the recorder (swap card, charge batteries).")}`);
+    else if (h.quittung && h.quittung.beide_platten) out.push(`🔧 ${T("Nächste Wartung", "Next maintenance")} ${name}: ${T("etwa", "around")} <b>${fmt(next)}</b>`);
+  }
+  $("wartHint").innerHTML = out.join("<br>");
+  $("wartHint").classList.toggle("hidden", !out.length);
 }
 async function resumeConv(src, st){ try { await api("/api/start", {source: src, station: st||""}); resetLocal=false; await poll(); } catch(e){ alert(e.message); } }
 let cardStation = "", needStation = false;

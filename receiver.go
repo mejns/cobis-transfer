@@ -76,6 +76,7 @@ type RecvSession struct {
 	AkkuLetzte   float64   `json:"akku_letzte,omitempty"`       // letzte Akkuspannung laut Rekorder-Log (V)
 	AkkuMax      float64   `json:"akku_max,omitempty"`          // höchste Akkuspannung laut Rekorder-Log (V)
 	Format       int       `json:"format,omitempty"`            // 2 = ab 0.9.8 (gleichwertige Platten)
+	Extern       bool      `json:"extern,omitempty"`            // außerhalb des Tools übertragen (z. B. OneDrive), von Hand als erledigt markiert
 }
 
 type RecvEvent struct {
@@ -703,6 +704,11 @@ func (r *Receiver) processSession(ctx context.Context, rm Remote, cs *cloudSessi
 
 	r.mu.Lock()
 	s, known := r.sessions[key]
+	if known && s.Extern { // als außerhalb übertragen erledigt: nicht mehr zählen (Rest in der Cloud wird
+		s.Complete = true // weiter je Datei geladen und gesichert; gelöscht wird nur Gesichertes)
+		r.mu.Unlock()
+		return
+	}
 	if !known {
 		s = &RecvSession{Key: key, FirstSeen: time.Now()}
 		r.sessions[key] = s
@@ -806,6 +812,10 @@ func (r *Receiver) processSession(ctx context.Context, rm Remote, cs *cloudSessi
 	}
 
 	r.mu.Lock()
+	if s.Extern { // während dieses Durchlaufs als extern markiert: nicht überschreiben
+		r.mu.Unlock()
+		return
+	}
 	wasGap := s.Both < s.Secured
 	partial := !k1 || !k2
 	if partial {
@@ -927,7 +937,7 @@ func (r *Receiver) recountGone(sessions []*cloudSession, lines [2]*archLine) {
 	r.mu.Lock()
 	var keys []string
 	for k, s := range r.sessions {
-		if !inCloud[k] && (!s.Complete || s.Note != "") {
+		if !inCloud[k] && !s.Extern && (!s.Complete || s.Note != "") {
 			keys = append(keys, k)
 		}
 	}
@@ -1196,4 +1206,45 @@ func (r *Receiver) setInbox(s string) {
 	r.mu.Lock()
 	r.inbox = s
 	r.mu.Unlock()
+}
+
+// markExtern: Übertragung, deren Daten außerhalb des Tools (z. B. per OneDrive) zu Ralph kamen,
+// als erledigt markieren. Nur der aktive Empfänger; danach wird sie nicht mehr gezählt.
+// Es geht keine Quittung an den Helfer (das Tool hat die Dateien nicht selbst geprüft).
+func (r *Receiver) markExtern(key string, undo bool) error {
+	if observer {
+		return fmt.Errorf("der Beobachter kann nichts markieren")
+	}
+	if !lockActive() {
+		return fmt.Errorf("nur der gerade arbeitende Empfänger-Rechner kann das")
+	}
+	r.mu.Lock()
+	s := r.sessions[key]
+	if s == nil {
+		r.mu.Unlock()
+		return fmt.Errorf("Übertragung nicht gefunden")
+	}
+	if undo { // Fehlklick zurücknehmen: der nächste Durchlauf zählt wieder normal
+		if !s.Extern {
+			r.mu.Unlock()
+			return nil
+		}
+		s.Extern, s.Complete, s.Notified = false, false, false
+		name := strings.TrimSpace(s.Station + " " + s.StationName)
+		r.mu.Unlock()
+		r.persist()
+		r.sevent("info", s, "Markierung „außerhalb übertragen“ zurückgenommen", "Markierung „außerhalb übertragen“ zurückgenommen: "+name+" ("+key+")")
+		return nil
+	}
+	if s.HelperPhase != "done" {
+		r.mu.Unlock()
+		return fmt.Errorf("der Helfer ist mit dieser Übertragung noch nicht fertig")
+	}
+	s.Extern, s.Complete, s.Notified = true, true, true
+	s.Note = ""
+	name := strings.TrimSpace(s.Station + " " + s.StationName)
+	r.mu.Unlock()
+	r.persist()
+	r.sevent("info", s, "Außerhalb übertragen – erledigt", "Als außerhalb des Tools übertragen markiert (erledigt): "+name+" ("+key+")")
+	return nil
 }
