@@ -236,7 +236,11 @@ func (r *Receiver) buildKarte(now time.Time) *Karte {
 	r.mu.Unlock()
 	if ci != nil {
 		for _, it := range ci.Items {
-			get(it.Station).Bytes += it.Bytes
+			b := it.AudioB              // nur Tondaten: Verwaltungsdateien färben die Cloud nicht
+			if b == 0 && it.Audio > 0 { // Übersicht aus einer Version vor 0.9.15: Gesamtwert
+				b = it.Bytes
+			}
+			get(it.Station).Bytes += b
 		}
 		k.Quota = ci.Quota
 	}

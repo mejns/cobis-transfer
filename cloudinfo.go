@@ -21,6 +21,7 @@ type CloudItem struct {
 	Audio   int    `json:"audio"`
 	Logs    int    `json:"logs"`
 	Bytes   int64  `json:"bytes"`
+	AudioB  int64  `json:"audio_bytes"`        // nur Tondaten (für die Farbe der Cloud-Ansicht)
 	Oldest  string `json:"aelteste,omitempty"` // RFC3339
 }
 
@@ -60,6 +61,7 @@ func (r *Receiver) surveyCloud(cfg RecvConfig, force bool) {
 			it.Bytes += e.Size
 			if strings.HasPrefix(p, "audio/") {
 				it.Audio++
+				it.AudioB += e.Size
 				if !e.MTime.IsZero() && (oldest.IsZero() || e.MTime.Before(oldest)) {
 					oldest = e.MTime
 				}

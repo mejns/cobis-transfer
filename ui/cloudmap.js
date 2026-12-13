@@ -255,7 +255,7 @@ function start(cv, opts){
     // die Kugel schwebt langsam in einem kleinen Bereich hin und her (zwei überlagerte, langsame Schwingungen)
     const cL=[CLX(), CLY()];   // feste Stelle für die Beschriftung
     const c0=[CLX()+rs*(0.10*Math.sin(T*0.21)+0.04*Math.sin(T*0.47+1.3)), CLY()+rs*(0.07*Math.sin(T*0.17+0.8)+0.03*Math.sin(T*0.39+2.1))];
-    const rn=[CX0()+Math.min(CW()*0.875, CW()-105), LY.dbY ? LY.dbY() : (H-LEGH)*0.46-Math.max(160,Math.min(H*0.40,240))*0.12], on=RECV.on;
+    const rn=[CX0()+Math.min(CW()*0.875, CW()-105), LY.dbY ? LY.dbY() : CLY()], on=RECV.on;   // Datenbank mittig rechts, auf Höhe der Kugelmitte
     { const fr=frameTile(); ctx.globalAlpha=1; ctx.strokeStyle="rgba(120,170,255,0.30)"; ctx.lineWidth=1;
       if (!opts.noframe){ ctx.beginPath(); if(ctx.roundRect) ctx.roundRect(fr.x,fr.y,fr.w,fr.h,12); else ctx.rect(fr.x,fr.y,fr.w,fr.h); ctx.stroke(); }   // Sender: ohne Rahmen
       ctx.save(); ctx.beginPath(); if(ctx.roundRect) ctx.roundRect(fr.x+1,fr.y+1,fr.w-2,fr.h-2,11); else ctx.rect(fr.x+1,fr.y+1,fr.w-2,fr.h-2); ctx.clip(); }   // nichts über den Rahmen hinaus
@@ -275,19 +275,19 @@ function start(cv, opts){
       while(s.acc>=1){ s.acc-=1;
         if(!s.th) s.th=Array.from({length:7},()=>({ang:rnd()*6.283, rr:0.35+Math.sqrt(rnd())*0.6, sp:(rnd()-.5)*0.25, bend:(rnd()-.5)*0.7, wph:rnd()*6.283, wsp:0.35+rnd()*0.5}));
         const th=s.th[Math.floor(rnd()*s.th.length)];
-        const f={k:"up", st:s, da:(rnd()-.5)*0.03, th, bo:(rnd()-.5)*0.015, t:0, v:(0.10+s.up*0.09)*(0.65+rnd()*0.7), h:s.h, mb:s.up};
+        const f={k:"up", st:s, da:0, th, bo:0,   /* genau auf dem Faden */ t:0, v:(0.10+s.up*0.09)*(0.65+rnd()*0.7), h:s.h, mb:s.up};
         if (FL.length < (Q.lvl>=2 ? 900 : 2500)) FL.push(f); } }   // Notbremse bei extrem vielen Strömen
     if (on && GA>0.3){ RECV.acc=Math.min(20,(RECV.acc||0)+dt*RECV.mbAnim*1.0*RATE);
       while(RECV.acc>=1 && DP.length){ RECV.acc-=1;
         // erst den Faden wählen, dann einen Punkt in der Nähe seines Anfangs (überall in der Kugel)
         const th=DTH[Math.floor(rnd()*NDT)], st0=dthStart(th,c0,rs); let bi=-1, bs=-1e9, bp=null;
-        for(let n=0;n<14;n++){ const i=Math.floor(rnd()*DP.length), q=dpPos(DP[i],c0,rs);
+        for(let n=0;n<30;n++){ const i=Math.floor(rnd()*DP.length), q=dpPos(DP[i],c0,rs);   // Punkt möglichst nah am Fadenanfang
           const sc=-Math.hypot(q[0]-st0[0],q[1]-st0[1]); if(sc>bs){bs=sc;bi=i;bp=q;} }
         if (bi<0){ bi=0; bp=dpPos(DP[0],c0,rs); }
         const d=DP.splice(bi,1)[0];
         // der Punkt leuchtet an seiner Stelle kurz auf und zieht sich dann zum Strahl (pre: 0 → 1)
         const fr0=(bp[2]+1)/2, r0=(0.7+fr0*2.0)*d.sz;
-        FL.push({k:"down", dx:(bp[0]-c0[0])/rs, dy:(bp[1]-c0[1])/rs, t:0, pre:0, r0, fr0, th, bo:(rnd()-.5)*0.04, v:SPEED*(0.10+RECV.mbAnim*0.05)*(0.65+rnd()*0.7), h:d.h, mb:RECV.mbAnim}); } }
+        FL.push({k:"down", dx:(bp[0]-c0[0])/rs, dy:(bp[1]-c0[1])/rs, t:0, pre:0, r0, fr0, th, bo:0, v:SPEED*(0.10+RECV.mbAnim*0.05)*(0.65+rnd()*0.7), h:d.h, mb:RECV.mbAnim}); } }
     for(const s of ST){ if(s.nopos||!s.on||!s.up||!s.th) continue; const p0=posOf(s); ctx.globalAlpha=GA*oth(s);
       for(const th of s.th){ th.ang+=dt*th.sp*0.1;
         const k=defm(-th.ang), c=[c0[0]+Math.cos(th.ang)*rs*th.rr*k, c0[1]+Math.sin(th.ang)*rs*th.rr*k], a=[p0[0],p0[1]];
@@ -312,13 +312,13 @@ function start(cv, opts){
       if (f.pre!==undefined && f.pre<1){   // Aufleuchten an der Stelle in der Kugel, Punkt wird etwas größer und heller
         f.pre=Math.min(1,f.pre+dt*3.2); const e=f.pre*f.pre, rr=f.r0*(1+0.7*e), fa=Math.min(1,(0.08+0.38*f.fr0*f.fr0)+0.6*e);
         if(!HAS_FILTER){ ctx.shadowColor=hsl(f.h,55); ctx.shadowBlur=9*e; }
-        ctx.globalAlpha=ga*(fa); ctx.fillStyle=hsl(f.h,Math.round(48+f.fr0*14+e*14)); ctx.beginPath(); const px=c0[0]+f.dx*rs, py=c0[1]+f.dy*rs; ctx.arc(px,py,rr,0,6.283); ctx.fill();
+        ctx.globalAlpha=ga*(fa); ctx.fillStyle=hsl(f.h,Math.round(48+f.fr0*14+e*14)); ctx.beginPath(); const [px,py]=dthStart(f.th,c0,rs); ctx.arc(px,py,rr,0,6.283); ctx.fill();   // Aufleuchten am Fadenanfang
         if(!HAS_FILTER) ctx.shadowBlur = FL.length>400 ? 0 : 9;
         if(glow){ glx.globalAlpha=ga*(0.5*e); glx.fillStyle=hsl(f.h,55); glx.beginPath(); glx.arc(px,py,rr*1.4,0,6.283); glx.fill(); }
         continue; }
       let a,c; const fa=f.k==="up" ? f.th.ang+f.da : 0;   // Ziel folgt dem Faden, auch wenn er sich bewegt
       const rim=f.k==="up" ? [c0[0]+Math.cos(fa)*rs*f.th.rr*defm(-fa), c0[1]+Math.sin(fa)*rs*f.th.rr*defm(-fa)] : null;
-      if (f.k==="up"){ a=posOf(f.st); c=rim; } else { a=[c0[0]+f.dx*rs, c0[1]+f.dy*rs]; c=[rn[0],rn[1]]; }
+      if (f.k==="up"){ a=posOf(f.st); c=rim; } else { a=dthStart(f.th,c0,rs); c=[rn[0],rn[1]]; }   // Pakete laufen genau auf dem Faden zur Datenbank
       const b=ctrl(a,c,f.th ? bendOf(f.th)+f.bo : 0.12);
       // Tempo und Strichlänge in Bildpunkten, nicht als Anteil des Wegs: weit entfernte Stationen
       // bekommen keine längeren, schnelleren Striche (Bezugsweg L0 = 3 Kugelhalbmesser)
