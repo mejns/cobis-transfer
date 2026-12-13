@@ -82,7 +82,7 @@ func TestWartungSetBeforeSeed(t *testing.T) {
 	var m map[string]Wartung
 	b, _ := os.ReadFile(filepath.Join(cloud, ".cobis", "wartung.json"))
 	json.Unmarshal(b, &m)
-	if m["S12"].Datum != "2026-11-01" || m["S4"].Datum != "2026-11-26" || len(m) != len(wartungStart)+1 {
+	if m["S12"].Datum != "2026-11-01" || m["S4"].Datum != "2026-11-26" || len(m) != len(wartungStart)+len(wartungNachtrag) { // S12 gehört zu den Nachträgen, hier von Hand eingetragen
 		t.Fatalf("Cloud: %+v", m)
 	}
 }
@@ -97,7 +97,10 @@ func TestWartungKorrekturNorderney(t *testing.T) {
 	saveRecvConfig(RecvConfig{Cloud: Access{URL: "file://" + filepath.ToSlash(cloud)}})
 	rm, _ := openRemote(loadRecvConfig().Cloud)
 	// Stand in der Cloud wie bis 0.9.15: Übernahme aus der Tabelle (S11 15.10.) + ein Eintrag
-	old := wartungSeed()
+	old := map[string]Wartung{}
+	for st, d := range wartungStart {
+		old[st] = Wartung{Datum: d, Von: "Tabelle (Übernahme 10.12.2026)", Zeit: "2026-12-10T15:00:00+01:00"}
+	}
 	old["S11"] = Wartung{Datum: "2026-10-15", Von: "Tabelle (Übernahme 10.12.2026)", Zeit: "2026-12-10T15:00:00+01:00"}
 	old["S12"] = Wartung{Datum: "2026-12-01", Von: "RALPH-PC", Zeit: "2026-12-12T10:00:00+01:00"}
 	b, _ := json.MarshalIndent(old, "", "  ")
@@ -114,6 +117,26 @@ func TestWartungKorrekturNorderney(t *testing.T) {
 	json.Unmarshal(b, &m)
 	if m["S11"].Datum != "2026-10-17" || m["S12"].Datum != "2026-12-01" || m["S4"].Datum != "2026-11-26" {
 		t.Fatalf("Cloud: %+v", m)
+	}
+	// Saaremaa auf den Aufbau, vorläufige Nachträge nur für Stationen ohne Eintrag (S12 hat einen)
+	if m["S20"].Datum != "2026-10-15" || m["S12"].Vorlaeufig || !m["S21"].Vorlaeufig || m["S21"].Datum != "2026-10-04" || !m["S14"].Vorlaeufig || m["S16"].Datum != "2026-11-22" || !m["S16"].Vorlaeufig || m["S32"].Datum != "2026-06-03" || m["S13"].Datum != "2026-10-01" || !m["S32"].Vorlaeufig || !m["S13"].Vorlaeufig || m["S13"].Von != wartungNachtragVon["S13"] || m["S18"].Datum != "2026-04-19" || m["S19"].Datum != "2026-04-10" || !m["S18"].Vorlaeufig || !m["S19"].Vorlaeufig || m["S18"].Von != wartungNachtragVon["S18"] {
+		t.Fatalf("Nachtrag: %+v", m)
+	}
+	// zweites Lesen schreibt nichts mehr
+	st0, _ := os.Stat(filepath.Join(cloud, ".cobis", "wartung.json"))
+	refreshWartung(context.Background(), rm)
+	if st1, _ := os.Stat(filepath.Join(cloud, ".cobis", "wartung.json")); !st1.ModTime().Equal(st0.ModTime()) {
+		t.Fatal("ohne Änderung neu geschrieben")
+	}
+	// vorläufigen Tag einmal ersetzen, danach festgesetzt
+	if err := setWartung("S21", "2026-10-05"); err != nil {
+		t.Fatal(err)
+	}
+	if err := setWartung("S21", "2026-10-06"); err == nil {
+		t.Fatal("ersetzter Tag nicht festgesetzt")
+	}
+	if w := wartungSnapshot()["S21"]; w.Datum != "2026-10-05" || w.Vorlaeufig {
+		t.Fatalf("S21: %+v", w)
 	}
 	// ein später von Hand eingetragener Tag wird nicht angefasst
 	m["S11"] = Wartung{Datum: "2026-10-15", Von: "RALPH-PC", Zeit: "2026-12-14T10:00:00+01:00"}

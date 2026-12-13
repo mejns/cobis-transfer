@@ -360,6 +360,22 @@ function renderConflicts(list){
 function openFolder(p){ api("/api/recv/openfolder",{Path:p}); }
 
 const SNAME = Object.fromEntries(STATIONS);
+// Stationen ohne laufenden Betrieb (13.12.2026, mit Jonas). Gilt nur, solange von der Station keine
+// Daten über das Tool kommen – sendet sie, zählt wieder die Wartung.
+const ST_STATUS = {
+  S6:  {t: "in Planung", info: "Standort festgelegt, Station noch nicht aufgebaut", cls: ""},
+  S22: {t: "in Planung", info: "Station noch nicht aufgebaut", cls: ""},
+  S8:  {t: "außer Betrieb", info: "Station läuft nicht – Wartung/Reparatur nötig", cls: "bad"},
+  S26: {t: "neu im Projekt – Daten erwartet", info: "Station einer dritten Person, Sender ist verschickt; großer Altbestand möglich", cls: ""},
+  S25: {t: "abgebaut", info: "Hier stand eine Station, sie ist wieder abgebaut", cls: ""},
+};
+// Wartungseintrag: fest = einmal eingetragen (nicht mehr änderbar); vorläufige (nur ungefähr bekannte) Tage darf man einmal ersetzen
+// Status gilt, solange die Station keine Daten über das Tool schickt und kein Wartungstag eingetragen ist
+function stStatus(code, byStation){ const w = (state.wartung||{})[code]; return (!byStation[code] && !(w && w.datum)) ? ST_STATUS[code] : null; }
+function wFest(code){ const w = (state.wartung||{})[code]; return !!(w && w.datum && !w.vorlaeufig); }
+function wEd(code){ if (!/^S\d+$/.test(code) || wFest(code)) return "";
+  const vorl = !!((state.wartung||{})[code]||{}).vorlaeufig;
+  return `<a href="#" class="wed" data-st="${esc(code)}" title="${vorl ? "Vorläufigen Wartungstag durch den genauen ersetzen – nur einmal möglich" : "Wartungstag eintragen (nur einmal möglich)"}">✎</a>`; }
 // feste Farbe je Station (ganzer Farbkreis); die Fortschrittsbalken sind dafür blass gehalten
 const ST_HUE = [0, 200, 48, 280, 125, 330, 175, 25, 235, 90, 305, 150, 258];   // ganzer Farbkreis
 function stColor(code){
@@ -552,11 +568,11 @@ function wartungInfo(code, list){
     const md = new Date(man.datum + "T12:00:00");
     // Kalendertage: gilt, wenn er höchstens einen Tag vor der letzten Aufnahme der neuesten Karte liegt
     const lim = tLast ? dayStart(tLast) : null; if (lim) lim.setDate(lim.getDate() - 1); // Kalendertag, sommerzeitfest
-    if (!lim || dayStart(md) >= lim) { m = md; src = "eingetragen";
+    if (!lim || dayStart(md) >= lim) { m = md; src = man.vorlaeufig ? "vorläufig" + (man.von ? " (" + man.von + ")" : "") : "eingetragen";
       // eingetragener Tag bestätigt die letzte Aufnahme (± 1 Tag): Rekorder lief bis zur Wartung,
       // die Karte wurde nur später eingelesen – kein Hinweis auf Ausfall
       if (tLast && Math.abs(dayStart(md) - dayStart(tLast)) <= 1.5*864e5) { ausfall = ""; ausfallKurz = ""; } }
-    else note = "eingetragen " + fD(md) + " ist älter als die letzte Karte";
+    else note = (man.vorlaeufig ? "vorläufig " : "eingetragen ") + fD(md) + " ist älter als die letzte Karte";
   }
   if (!m) return null;
   const next = addMon(m, WARTUNG_MON), days = Math.round((dayStart(next) - dayStart(new Date())) / 864e5);
@@ -564,21 +580,24 @@ function wartungInfo(code, list){
 }
 function wartungLine(code, list){
   const w = wartungInfo(code, list);
-  const fest = !!(((state.wartung||{})[code]||{}).datum);   // eingetragene Tage sind festgesetzt: nur einmal eintragen
-  const ed = /^S\d+$/.test(code) && !fest ? `<a href="#" class="wed" data-st="${esc(code)}" title="Wartungstag eintragen (nur einmal möglich)">✎</a>` : "";
+  const ed = wEd(code);
   if (!w) return `<div class="ft wt">Wartung: unbekannt ${ed}</div>`;
   const cls = w.days < 0 ? "bad" : w.days <= 30 ? "warn" : "";
   const due = w.days < 0 ? "überfällig seit " + (-w.days) + " Tagen" : "in " + w.days + " Tagen";
-  return `<div class="wt ${cls}">${more(code+"-wart", `🔧 Wartung ${fD(w.m)} · fällig ${fD(w.next)} ${ed}`, `Letzte Wartung ${fD(w.m)} (${esc(w.src)}${w.note ? "; " + esc(w.note) : ""}) · nächste fällig ${fD(w.next)} (${due})`)}</div>`
+  return `<div class="wt ${cls}">${more(code+"-wart", `🔧 Wartung ${fD(w.m)}${w.src.startsWith("vorläufig") ? " (vorl.)" : ""} · fällig ${fD(w.next)} ${ed}`, `Letzte Wartung ${fD(w.m)} (${esc(w.src)}${w.note ? "; " + esc(w.note) : ""}) · nächste fällig ${fD(w.next)} (${due})`)}</div>`
     + (w.ausfall ? more(code+"-ausf", `<span class="w">⚠ ${esc(w.ausfallKurz)}</span>`, esc(w.ausfall)) : "");
 }
 function renderWartSum(byStation){
   const codes = new Set([...Object.keys(byStation), ...Object.keys(state.wartung||{})]);
   const due = [];
-  codes.forEach(c => { const w = wartungInfo(c, byStation[c]||[]); if (w && w.days <= 30) due.push([w.days, c]); });
+  codes.forEach(c => { const w = wartungInfo(c, byStation[c]||[]); if (w && w.days <= 30) due.push([w.days, c, w.src]); });
   due.sort((a,b) => a[0]-b[0]);
-  $("wartSum").classList.toggle("hidden", !due.length);
-  $("wartSum").innerHTML = due.length ? "🔧 Wartung fällig: " + due.map(([d,c]) => `<b>${esc(c)} ${esc(SNAME[c]||"")}</b> ` + (d < 0 ? "seit " + (-d) + " Tagen überfällig" : "in " + d + " Tagen")).join(" · ") : "";
+  const aus = Object.keys(ST_STATUS).filter(c => (stStatus(c, byStation)||{}).cls === "bad");   // außer Betrieb, solange keine Daten/kein Wartungstag
+  const vl = src => String(src||"").startsWith("vorläufig") ? " (vorl.)" : "";
+  const parts = aus.map(c => `<b>${esc(c)} ${esc(SNAME[c]||"")}</b> ${esc(ST_STATUS[c].t)}`)
+    .concat(due.filter(([d,c]) => !stStatus(c, byStation)).map(([d,c,src]) => `<b>${esc(c)} ${esc(SNAME[c]||"")}</b> ` + (d < 0 ? "seit " + (-d) + " Tagen überfällig" : "fällig in " + d + " Tagen") + vl(src)));
+  $("wartSum").classList.toggle("hidden", !parts.length);
+  $("wartSum").innerHTML = parts.length ? "🔧 Wartung: " + parts.join(" · ") : "";
 }
 document.addEventListener("click", async ev => {
   const x = ev.target.closest && ev.target.closest(".ext"); if (!x) return;
@@ -591,9 +610,10 @@ document.addEventListener("click", async ev => {
 document.addEventListener("click", async ev => {
   const a = ev.target.closest && ev.target.closest(".wed"); if (!a) return;
   ev.preventDefault(); ev.stopPropagation();
-  const st = a.dataset.st, cur = ((state.wartung||{})[st]||{}).datum || "";
-  if (cur) return;   // schon festgesetzt
-  const v = prompt("Wartung " + st + " " + (SNAME[st]||"") + " am (TT.MM.JJJJ)?\nAchtung: kann nur einmal eingetragen werden.", "");
+  const st = a.dataset.st;
+  if (wFest(st)) return;   // schon festgesetzt
+  const vorl = (state.wartung||{})[st] || {};
+  const v = prompt("Wartung " + st + " " + (SNAME[st]||"") + " am (TT.MM.JJJJ)?" + (vorl.vorlaeufig ? "\nBisher vorläufig " + fD(new Date(vorl.datum + "T12:00:00")) + (vorl.von ? " (" + vorl.von + ")" : "") + "." : "") + "\nAchtung: kann nur einmal eingetragen werden.", "");
   if (v === null || !v.trim()) return;
   const m = /^\s*(\d{1,2})\.(\d{1,2})\.(\d{2,4})\s*$/.exec(v);
   if (v.trim() && !m) { alert("Bitte als TT.MM.JJJJ eingeben."); return; }
@@ -648,9 +668,10 @@ function renderTiles(sessions, evs){
   const known = new Set(Object.keys(byStation));
   $("nodata").innerHTML = STATIONS.filter(([c]) => !known.has(c) && c!=="TEST").map(([c,n]) => { const w = wartungInfo(c, []);
     const sd = d => d.toLocaleDateString("de-DE", {day:"2-digit", month:"2-digit", year:"2-digit"});
-    const ed = ((state.wartung||{})[c]||{}).datum ? "" : `<a href="#" class="wed" data-st="${esc(c)}" title="Wartungstag eintragen (nur einmal möglich)">✎</a>`;
-    const wt = w ? `<span class="ft wt ${w.days < 0 ? "bad" : w.days <= 30 ? "warn" : ""}" style="display:block;margin-top:2px" title="Letzte Wartung ${fD(w.m)} (${esc(w.src)}), nächste fällig ${fD(w.next)}">Wartung ${sd(w.m)} · fällig ${sd(w.next)} ${ed}</span>`
-                 : `<span class="ft" style="display:block;margin-top:2px">Wartung unbekannt ${ed}</span>`;
+    const ed = wEd(c), stt = stStatus(c, {});
+    const wt = stt ? `<span class="ft wt ${stt.cls}" style="display:block;margin-top:2px" title="${esc(stt.info + (stt.cls === "bad" ? " – nach der Reparatur Wartungstag per ✎ eintragen" : ""))}">${esc(stt.t)}${stt.cls === "bad" ? " " + ed : ""}</span>`
+      : w ? `<span class="ft wt ${w.days < 0 ? "bad" : w.days <= 30 ? "warn" : ""}" style="display:block;margin-top:2px" title="Letzte Wartung ${fD(w.m)} (${esc(w.src)}), nächste fällig ${fD(w.next)}">Wartung ${sd(w.m)}${w.src.startsWith("vorläufig") ? " (vorl.)" : ""} · fällig ${sd(w.next)} ${ed}</span>`
+          : `<span class="ft" style="display:block;margin-top:2px">Wartung unbekannt ${ed}</span>`;
     return `<div title="${esc(n)}"><span class="code" style="${stStyle(c)}">${esc(c)}</span>${esc(n)}${wt}</div>`; }).join("");
 }
 function renderEvents(evs, sessions){

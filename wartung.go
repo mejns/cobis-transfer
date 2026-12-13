@@ -22,6 +22,9 @@ type Wartung struct {
 	Datum string `json:"datum"` // JJJJ-MM-TT
 	Von   string `json:"von"`   // Rechner
 	Zeit  string `json:"zeit"`  // eingetragen am (RFC3339)
+	// vorläufig: nur ungefähr bekannt (Tabelle, grober Aufbautag, Angabe von Jonas) – darf einmal durch
+	// den richtigen Tag ersetzt werden, danach festgesetzt (ab 0.9.16)
+	Vorlaeufig bool `json:"vorlaeufig,omitempty"`
 }
 
 const wartungPath = ".cobis/wartung.json"
@@ -57,11 +60,43 @@ var wartungStart = map[string]string{
 // eingetragener Tag bleibt unberührt.
 var wartungKorrektur = map[string]struct{ alt, neu, von string }{
 	"S11": {"2026-10-15", "2026-10-17", "Korrektur Jonas 13.12.2026 (Wartung Norderney am 17.10.)"},
+	"S20": {"2026-10-19", "2026-10-15", "Aufbau (Aufnahmestart laut Tabelle; seitdem nicht gewartet, Jonas 13.12.2026)"},
 }
 
-// applyWartungKorrektur: berichtigt m an Ort und Stelle; true, wenn sich etwas geändert hat.
+// wartungNachtrag: Stationen ohne Wartungstag bekommen vorläufig einen ungefähren Tag (Stand
+// 13.12.2026, mit Jonas): „Datum des letzten Files“ oder Aufnahmestart aus der Tabelle bzw.
+// Jonas' Angabe (Herkunft in wartungNachtragVon) – nur, wenn noch kein Eintrag da ist.
+var wartungNachtrag = map[string]string{
+	"S12": "2026-07-01", "S14": "2025-10-29", "S15": "2026-03-23", "S17": "2026-04-29", "S21": "2026-10-04",
+	"S16": "2026-11-22", // Kap Arkona: laut Jonas „ca. 22.11.“
+	"S13": "2026-10-01", // Skagen: Aufbau laut Jonas „ganz grob 01.10.“, seitdem nicht gewartet
+	"S18": "2026-04-19", // Kieler Ort: Aufnahmestart laut Tabelle, vermutlich noch keine Wartung (Jonas)
+	"S19": "2026-04-10", // Spülfelder Markgrafenheide: dito
+	"S32": "2026-06-03", // Alfsee: Aufbau, seitdem keine Wartung bekannt (Wartung wird intern abgestimmt)
+}
+
+// wartungNachtragVon: Herkunft eines Nachtrags (Standard: Tabelle, Datum des letzten Files).
+var wartungNachtragVon = map[string]string{
+	"S16": "Jonas 13.12.2026 (ungefähr)",
+	"S13": "Aufbau, ungefähr (Jonas 13.12.2026)",
+	"S32": "Aufbau laut Tabelle; Wartung in Abstimmung",
+	"S18": "Aufnahmestart laut Tabelle; vermutlich noch keine Wartung",
+	"S19": "Aufnahmestart laut Tabelle; vermutlich noch keine Wartung",
+}
+
+// applyWartungKorrektur: berichtigt und ergänzt m an Ort und Stelle; true, wenn sich etwas geändert hat.
 func applyWartungKorrektur(m map[string]Wartung) bool {
 	changed := false
+	for st, d := range wartungNachtrag {
+		if _, ok := m[st]; !ok {
+			von := wartungNachtragVon[st]
+			if von == "" {
+				von = "Tabelle, Datum des letzten Files (Übernahme 13.12.2026)"
+			}
+			m[st] = Wartung{Datum: d, Von: von, Zeit: "2026-12-13T12:00:00+01:00", Vorlaeufig: true}
+			changed = true
+		}
+	}
 	for st, k := range wartungKorrektur {
 		if w, ok := m[st]; ok && w.Datum == k.alt && strings.HasPrefix(w.Von, "Tabelle") {
 			m[st] = Wartung{Datum: k.neu, Von: k.von, Zeit: "2026-12-13T12:00:00+01:00"}
@@ -116,7 +151,7 @@ func refreshWartung(ctx context.Context, rm Remote) {
 							if err := putAtomic(ctx, rm, wartungPath, out); err != nil {
 								logf("Wartung: Korrektur nicht gespeichert (%v) – nächste Runde", err)
 							} else {
-								logf("Wartung: Tabellenwert berichtigt (S11 Norderney → 17.10.2026)")
+								logf("Wartung: Tabellenwerte berichtigt/ergänzt (Übernahme 13.12.2026)")
 							}
 						}
 					}
@@ -205,7 +240,7 @@ func setWartung(station, datum string) error {
 	if m == nil {
 		m = map[string]Wartung{}
 	}
-	if old, ok := m[station]; ok && old.Datum != "" { // nur einmal eintragen: festgesetzte Tage bleiben
+	if old, ok := m[station]; ok && old.Datum != "" && !old.Vorlaeufig { // nur einmal eintragen: festgesetzte Tage bleiben (vorläufige darf man einmal ersetzen)
 		return fmt.Errorf("Für %s ist schon ein Wartungstag eingetragen (%s)", station, old.Datum)
 	}
 	m[station] = Wartung{Datum: datum, Von: hostName(), Zeit: time.Now().Format(time.RFC3339)}
