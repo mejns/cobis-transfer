@@ -509,8 +509,10 @@ function groupBlock(list, stamps){
 }
 // ---- Wartung (alle 6 Monate) ----
 // Letzte Wartung: eingetragener Tag (Ralph/Jonas, anfangs aus der Standort-Tabelle) – sonst
-// aus der neuesten Karte geschätzt: Karte kurz nach der letzten Aufnahme eingelesen (≤ 3 Tage)
-// → Wartung = letzte Aufnahme; sonst (Rekorder fiel aus oder Altbestand) → Einlesen − 2 Tage.
+// aus der neuesten Karte geschätzt: Karte bis 14 Tage nach der letzten Aufnahme eingelesen
+// → Wartung = letzte Aufnahme (der letzte Tag mit Daten ist meist der Wartungstag; 13.12. mit
+// Jonas, vorher 3 Tage); sonst (Rekorder fiel aus oder Altbestand) → Einlesen − 2 Tage.
+const WARTUNG_LUECKE = 14;
 const WARTUNG_MON = 6;
 function pDE(x){
   let m = /^(\d\d)\.(\d\d)\.(\d{4})(?:[ T](\d\d):(\d\d))?/.exec(x||"");
@@ -535,23 +537,25 @@ function wartungInfo(code, list){
     let tSend = null;
     (list||[]).forEach(s => { const t = pIso(s.eingelesen) || pIso(s.zuerst_gesehen); if (t && t >= tLast && (!tSend || t < tSend)) tSend = t; });
     const gap = tSend ? (tSend - tLast) / 864e5 : 0;
-    if (gap <= 3) { m = tLast; src = "letzte Aufnahme"; }
+    if (gap <= WARTUNG_LUECKE) { m = tLast; src = "letzte Aufnahme"; }
     else {
       m = new Date(tSend - 2*864e5); src = "geschätzt";
-      if (gap > 14) {
-        ausfallKurz = Math.round(gap) + " Tage Lücke";
-        ausfall = "Letzte Aufnahme " + fD(tLast) + ", Karte erst " + Math.round(gap) + " Tage später eingelesen – Rekorder ausgefallen oder Altbestand?";
-        const v = newest.akku_letzte, vm = newest.akku_max;
-        if (v && vm && v / (vm > 6 ? 2 : 1) < 3.45) ausfallKurz += " · Akku leer?";
-        if (v && vm) ausfall += " · Akku zuletzt " + volt(v) + (v / (vm > 6 ? 2 : 1) < 3.45 ? " – leer?" : "") + " (laut Rekorder-Log, ungeprüft)";
-      }
+      // Lücke > 14 Tage
+      ausfallKurz = Math.round(gap) + " Tage Lücke";
+      ausfall = "Letzte Aufnahme " + fD(tLast) + ", Karte erst " + Math.round(gap) + " Tage später eingelesen – Rekorder ausgefallen oder Altbestand?";
+      const v = newest.akku_letzte, vm = newest.akku_max;
+      if (v && vm && v / (vm > 6 ? 2 : 1) < 3.45) ausfallKurz += " · Akku leer?";
+      if (v && vm) ausfall += " · Akku zuletzt " + volt(v) + (v / (vm > 6 ? 2 : 1) < 3.45 ? " – leer?" : "") + " (laut Rekorder-Log, ungeprüft)";
     }
   }
   if (man && man.datum) {
     const md = new Date(man.datum + "T12:00:00");
     // Kalendertage: gilt, wenn er höchstens einen Tag vor der letzten Aufnahme der neuesten Karte liegt
     const lim = tLast ? dayStart(tLast) : null; if (lim) lim.setDate(lim.getDate() - 1); // Kalendertag, sommerzeitfest
-    if (!lim || dayStart(md) >= lim) { m = md; src = "eingetragen"; }
+    if (!lim || dayStart(md) >= lim) { m = md; src = "eingetragen";
+      // eingetragener Tag bestätigt die letzte Aufnahme (± 1 Tag): Rekorder lief bis zur Wartung,
+      // die Karte wurde nur später eingelesen – kein Hinweis auf Ausfall
+      if (tLast && Math.abs(dayStart(md) - dayStart(tLast)) <= 1.5*864e5) { ausfall = ""; ausfallKurz = ""; } }
     else note = "eingetragen " + fD(md) + " ist älter als die letzte Karte";
   }
   if (!m) return null;
@@ -597,6 +601,15 @@ document.addEventListener("click", async ev => {
   try { await api("/api/recv/wartung", {station: st, datum}); poll(); } catch(e) { alert(e.message); }
 });
 const RANK = {warn:0, run:1, one:2, ok:3};
+// Versionen numerisch vergleichen (0.9.10 > 0.9.9)
+function verLess(a, b){ const x = String(a).split(".").map(n => parseInt(n,10)||0), y = String(b).split(".").map(n => parseInt(n,10)||0);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) { if ((x[i]||0) !== (y[i]||0)) return (x[i]||0) < (y[i]||0); } return false; }
+// Sender-Version der neuesten Übertragung mit Angabe; Tempo melden Sender erst ab 0.9.9
+function senderVer(list){
+  const v = ((list||[]).find(s => s.version_helfer)||{}).version_helfer;
+  if (!v) return ` · <span title="Keine Sender-Version gespeichert – Übertragung vor 0.9.13 abgeschlossen oder sehr alter Sender">Sender ?</span>`;
+  return verLess(v, "0.9.9") ? ` · <span class="w" title="Sender vor 0.9.9: meldet kein Tempo">Sender ${esc(v)}</span>` : ` · Sender ${esc(v)}`;
+}
 function renderTiles(sessions, evs){
   const stamps = stampsByKey(evs), now = Date.now();
   const byStation = {};
@@ -608,7 +621,7 @@ function renderTiles(sessions, evs){
     const recent = list.filter(s => { if (!s.komplett) return true; const t = (stamps[s.key]||{}).p2; return t && now - new Date(t) < 24*3600e3; });
     if (!recent.length) {
       const s = list[0], t = (stamps[s.key]||{}).p2;
-      sby.push(`<div class="tile"><div class="th"><span class="kz" style="${stStyle(code)}">${esc(code)}</span>${esc(name)}</div><div class="ft">zuletzt ${t? dmhm(t) : esc(d10(s.zuerst_gesehen))} · ${nf(s.dateien_gesamt)} Dateien<br>aufgenommen bis ${esc(d10(s.letzte_aufnahme)||"?")}</div>${wartungLine(code, list)}</div>`);
+      sby.push(`<div class="tile"><div class="th"><span class="kz" style="${stStyle(code)}">${esc(code)}</span>${esc(name)}</div><div class="ft">zuletzt ${t? dmhm(t) : esc(d10(s.zuerst_gesehen))} · ${nf(s.dateien_gesamt)} Dateien<br>aufgenommen bis ${esc(d10(s.letzte_aufnahme)||"?")}${senderVer(list)}</div>${wartungLine(code, list)}</div>`);
       return;
     }
     const states = recent.map(sstate); const worst = states.slice().sort((a,b)=>RANK[a[0]]-RANK[b[0]])[0];

@@ -13,6 +13,7 @@ import (
 	"os"
 	"path"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
 )
@@ -51,6 +52,25 @@ var wartungStart = map[string]string{
 	"S11": "2026-10-15", "S20": "2026-10-19", "S23": "2026-10-15",
 }
 
+// wartungKorrektur: einzelne falsche Werte der Tabellen-Übernahme, von Jonas berichtigt.
+// Ersetzt wird nur, solange der Eintrag noch genau der alte Tabellenwert ist – ein später
+// eingetragener Tag bleibt unberührt.
+var wartungKorrektur = map[string]struct{ alt, neu, von string }{
+	"S11": {"2026-10-15", "2026-10-17", "Korrektur Jonas 13.12.2026 (Wartung Norderney am 17.10.)"},
+}
+
+// applyWartungKorrektur: berichtigt m an Ort und Stelle; true, wenn sich etwas geändert hat.
+func applyWartungKorrektur(m map[string]Wartung) bool {
+	changed := false
+	for st, k := range wartungKorrektur {
+		if w, ok := m[st]; ok && w.Datum == k.alt && strings.HasPrefix(w.Von, "Tabelle") {
+			m[st] = Wartung{Datum: k.neu, Von: k.von, Zeit: "2026-12-13T12:00:00+01:00"}
+			changed = true
+		}
+	}
+	return changed
+}
+
 // refreshWartung: eingetragene Wartungstage aus der Cloud lesen (in jeder Runde). Gibt es
 // noch keine, wird die Übernahme aus der Tabelle angelegt.
 func refreshWartung(ctx context.Context, rm Remote) {
@@ -83,6 +103,28 @@ func refreshWartung(ctx context.Context, rm Remote) {
 		wartungMu.Lock()
 		wartungSeen = true
 		wartungMu.Unlock()
+		if applyWartungKorrektur(m) {
+			// unter derselben Sperre wie setWartung, frisch gelesen, damit kein gleichzeitiger
+			// Eintrag verloren geht; scheitert es, gilt die Korrektur hier trotzdem (nächste Runde)
+			wartungSetMu.Lock()
+			var fb bytes.Buffer
+			if rm.Get(ctx, wartungPath, &fb) == nil {
+				var fm map[string]Wartung
+				if json.Unmarshal(fb.Bytes(), &fm) == nil && fm != nil {
+					if applyWartungKorrektur(fm) {
+						if out, err := json.MarshalIndent(fm, "", "  "); err == nil {
+							if err := putAtomic(ctx, rm, wartungPath, out); err != nil {
+								logf("Wartung: Korrektur nicht gespeichert (%v) – nächste Runde", err)
+							} else {
+								logf("Wartung: Tabellenwert berichtigt (S11 Norderney → 17.10.2026)")
+							}
+						}
+					}
+					m = fm
+				}
+			}
+			wartungSetMu.Unlock()
+		}
 	}
 	wartungMu.Lock()
 	wartungCache = m
@@ -95,6 +137,7 @@ func wartungSeed() map[string]Wartung {
 	for st, d := range wartungStart {
 		m[st] = Wartung{Datum: d, Von: "Tabelle (Übernahme 10.12.2026)", Zeit: "2026-12-10T15:00:00+01:00"}
 	}
+	applyWartungKorrektur(m)
 	return m
 }
 

@@ -382,18 +382,22 @@ async function loadHistory(){
     $("histList").querySelectorAll("button[data-hide]").forEach(b => b.onclick = async () => { try { await api("/api/history/hide", {ID:b.dataset.hide}); loadHistory(); } catch(e){ alert(e.message); } });
   } catch(e) {}
 }
-// Wartung alle 6 Monate: die zuletzt eingelesene Karte je Station gilt als letzte Wartung.
+// Wartung alle 6 Monate: letzte Wartung aus der zuletzt eingelesenen Karte je Station – wie im
+// Empfänger: eingelesen bis 14 Tage nach der letzten Aufnahme → letzte Aufnahme, sonst Einlesen − 2 Tage.
 // Nach dem fertigen Hochladen ein Hinweis auf den nächsten Termin; ist er überschritten, beim Start ein Hinweis.
 function wartHint(list){
   const pd = t => { const m = /(\d{1,2})\.(\d{1,2})\.(\d{4})/.exec(t||""); return m ? new Date(+m[3], +m[2]-1, +m[1]) : null; };
   const last = {};
-  for (const h of list) { const d = pd(h.gestartet); const k = h.station_code || h.station; if (d && (!last[k] || d > last[k].d)) last[k] = {d, h}; }
+  for (const h of list) { const d = pd(h.gestartet); const k = h.station_code || h.station; if (d && (!last[k] || d > last[k].e)) {
+    const end = pd(((h.zeitraum||"").split("–")[1])||""), gap = end ? Math.round((d - end) / 864e5) : null; // Kalendertage, sommerzeitfest
+    const est = new Date(d); est.setDate(est.getDate() - 2);
+    last[k] = {e: d, h, d: gap !== null && gap >= -1 && gap <= 14 ? end : est}; } }
   const fmt = d => d.toLocaleDateString(LANG === "en" ? "en-GB" : "de-DE", {day:"2-digit", month:"2-digit", year:"numeric"});
   const out = [], now = new Date();
   for (const k in last) {
     const {d, h} = last[k], next = new Date(d); next.setMonth(next.getMonth() + 6);
     const name = esc2(h.station || k);
-    if (now >= next) out.push(`<b>🔧 ${T("Wartung fällig", "Maintenance due")}</b> – ${name}: ${T("letzte Karte eingelesen am", "last card read on")} ${fmt(d)} – ${T("bitte den Rekorder warten (Karte tauschen, Akkus laden).", "please service the recorder (swap card, charge batteries).")}`);
+    if (now >= next) out.push(`<b>🔧 ${T("Wartung fällig", "Maintenance due")}</b> – ${name}: ${T("letzte Wartung etwa am", "last maintenance around")} ${fmt(d)} – ${T("bitte den Rekorder warten (Karte tauschen, Akkus laden).", "please service the recorder (swap card, charge batteries).")}`);
     else if (h.quittung && h.quittung.beide_platten) out.push(`🔧 ${T("Nächste Wartung", "Next maintenance")} ${name}: ${T("etwa", "around")} <b>${fmt(next)}</b>`);
   }
   $("wartHint").innerHTML = out.join("<br>");

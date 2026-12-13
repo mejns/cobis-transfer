@@ -86,3 +86,42 @@ func TestWartungSetBeforeSeed(t *testing.T) {
 		t.Fatalf("Cloud: %+v", m)
 	}
 }
+
+func TestWartungKorrekturNorderney(t *testing.T) {
+	tmp := t.TempDir()
+	appDir = filepath.Join(tmp, "app")
+	os.MkdirAll(appDir, 0o755)
+	initLoggerForTest()
+	cloud := filepath.Join(tmp, "cloud")
+	os.MkdirAll(filepath.Join(cloud, ".cobis"), 0o755)
+	saveRecvConfig(RecvConfig{Cloud: Access{URL: "file://" + filepath.ToSlash(cloud)}})
+	rm, _ := openRemote(loadRecvConfig().Cloud)
+	// Stand in der Cloud wie bis 0.9.15: Übernahme aus der Tabelle (S11 15.10.) + ein Eintrag
+	old := wartungSeed()
+	old["S11"] = Wartung{Datum: "2026-10-15", Von: "Tabelle (Übernahme 10.12.2026)", Zeit: "2026-12-10T15:00:00+01:00"}
+	old["S12"] = Wartung{Datum: "2026-12-01", Von: "RALPH-PC", Zeit: "2026-12-12T10:00:00+01:00"}
+	b, _ := json.MarshalIndent(old, "", "  ")
+	os.WriteFile(filepath.Join(cloud, ".cobis", "wartung.json"), b, 0o644)
+	wartungMu.Lock()
+	wartungSeen, wartungCache = false, map[string]Wartung{}
+	wartungMu.Unlock()
+	refreshWartung(context.Background(), rm)
+	if w := wartungSnapshot()["S11"]; w.Datum != "2026-10-17" {
+		t.Fatalf("Anzeige S11: %+v", w)
+	}
+	var m map[string]Wartung
+	b, _ = os.ReadFile(filepath.Join(cloud, ".cobis", "wartung.json"))
+	json.Unmarshal(b, &m)
+	if m["S11"].Datum != "2026-10-17" || m["S12"].Datum != "2026-12-01" || m["S4"].Datum != "2026-11-26" {
+		t.Fatalf("Cloud: %+v", m)
+	}
+	// ein später von Hand eingetragener Tag wird nicht angefasst
+	m["S11"] = Wartung{Datum: "2026-10-15", Von: "RALPH-PC", Zeit: "2026-12-14T10:00:00+01:00"}
+	if applyWartungKorrektur(m) {
+		t.Fatal("Handeintrag korrigiert")
+	}
+	// neue Übernahme enthält gleich den berichtigten Tag
+	if wartungSeed()["S11"].Datum != "2026-10-17" {
+		t.Fatal("Seed nicht berichtigt")
+	}
+}
