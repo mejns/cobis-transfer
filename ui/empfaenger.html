@@ -466,15 +466,18 @@ function sessBlock(s, st){
   const tot = s.dateien_gesamt||0, up = s.hochgeladen || s.angekommen || 0, [cls] = sstate(s);
   const head = `<div class="sub">Aufnahmen <b style="color:var(--ink)">${esc(d10(s.erste_aufnahme)||"?")} – ${esc(d10(s.letzte_aufnahme)||"?")}</b> · ${nf(tot)} Dateien · ${fmtBytes(s.flac_bytes_gesichert||0)} gesichert${s.helfer? " · "+esc(s.helfer):""}</div>`;
   if (cls === "ok" && s.extern) return `<div class="sess2" data-p="${esc(s.ordner||"")}" title="Ordner öffnen">${head}${more(s.key+"-ok", "außerhalb übertragen ✓", "Die Daten kamen außerhalb des Tools (z. B. per OneDrive); von Hand als erledigt markiert, das Tool hat sie nicht selbst geprüft." + (state.beobachter ? "" : ` <a href="#" class="ext" data-k="${esc(s.key)}" data-undo="1">Markierung zurücknehmen</a>`))}</div>`;
-  if (cls === "ok") return `<div class="sess2" data-p="${esc(s.ordner||"")}" title="Ordner öffnen">${head}${more(s.key+"-ok", "Platte 1 ✓ · Platte 2 ✓ · Quittung ✓", "Auf Platte 2 seit " + (st.p2?dmhm(st.p2):"?") + " · Quittung gesendet " + (st.p1?dmhm(st.p1):"?") + " · in der Cloud gelöscht")}</div>`;
+  if (cls === "ok") { const mi = meldInfo(s);   // Meldungen (z. B. Abbrüche mitten im Zeitraum) bleiben auch nach „komplett“ sichtbar
+    return `<div class="sess2" data-p="${esc(s.ordner||"")}" title="Ordner öffnen">${head}${more(s.key+"-ok", ["Platte 1 ✓ · Platte 2 ✓ · Quittung ✓"].concat(mi.key).join(" · "), "Auf Platte 2 seit " + (st.p2?dmhm(st.p2):"?") + " · Quittung gesendet " + (st.p1?dmhm(st.p1):"?") + " · in der Cloud gelöscht" + mi.foot.map(f => "<br>" + f).join(""))}</div>`; }
   const keys = [], foot = [];
-  if (s.aktualisiert_helfer && s.phase_helfer!=="done") { keys.push("● " + ago(s.aktualisiert_helfer)); foot.push("Helfer meldet sich "+ago(s.aktualisiert_helfer)+(s.version_helfer ? " · Sender "+esc(s.version_helfer) : "")); }
+  if (s.aktualisiert_helfer && s.phase_helfer!=="done") { keys.push("● " + ago(s.aktualisiert_helfer)); foot.push("Helfer meldet sich "+ago(s.aktualisiert_helfer)); }
   if (s.phase_helfer==="done" && up>=tot) { keys.push("Helfer fertig"); foot.push("Helfer ist fertig"); }
   keys.push(...perfShort(s).map(esc));
   const pl = perfLine(s);
   if (pl) foot.push(esc(pl));
   if (s.unbrauchbar > 0) keys.push("⚠ " + nf(s.unbrauchbar) + " unbrauchbar");
   foot.push("repariert "+s.repariert+" · unbrauchbar "+s.unbrauchbar);
+  { const si = senderInfo(s); keys.push(...si.key); foot.push(...si.foot); }   // Sender-Version immer (auch wenn der Helfer fertig ist)
+  { const mi = meldInfo(s); keys.push(...mi.key); foot.push(...mi.foot); }
   // Daten außerhalb des Tools übertragen (z. B. OneDrive): von Hand als erledigt markieren
   if (s.phase_helfer==="done" && !s.komplett && !state.beobachter)
     foot.push(`<a href="#" class="ext" data-k="${esc(s.key)}">Außerhalb des Tools übertragen? Als erledigt markieren</a>`);
@@ -508,7 +511,11 @@ function groupBlock(list, stamps){
   if (busy && fresh) { keys.push("● " + ago(fresh)); foot.push("Helfer meldet sich "+ago(fresh)); }
   if (!busy && up>=tot) { keys.push("Helfer fertig"); foot.push("Helfer ist fertig"); }
   const newest = list.filter(s=>s.leistung && s.phase_helfer!=="done").sort((a,b)=>(a.aktualisiert_helfer||"").localeCompare(b.aktualisiert_helfer||"")).pop();
-  if (newest) { keys.push(...perfShort(newest).map(esc)); foot.push(esc(perfLine(newest)) + (newest.version_helfer ? " · Sender " + esc(newest.version_helfer) : "")); }
+  if (newest) { keys.push(...perfShort(newest).map(esc)); foot.push(esc(perfLine(newest))); }
+  { const last = list.filter(s => s.version_helfer).sort((a,b)=>(a.aktualisiert_helfer||"").localeCompare(b.aktualisiert_helfer||"")).pop() || list[0];
+    const si = senderInfo(last); keys.push(...si.key); foot.push(...si.foot); }   // Sender-Version der zuletzt gemeldeten Übertragung
+  list.forEach(s => { const mi = meldInfo(s); if (!mi.key.length && !mi.foot.length) return;   // Meldungen je Übertragung
+    keys.push(...mi.key); foot.push(...mi.foot.map(f => (list.length > 1 ? esc((d10(s.erste_aufnahme)||"?") + "–" + (d10(s.letzte_aufnahme)||"?")) + ": " : "") + f)); });
   const unb = sum(s=>s.unbrauchbar); if (unb > 0) keys.push("⚠ " + nf(unb) + " unbrauchbar");
   foot.push("repariert "+sum(s=>s.repariert)+" · unbrauchbar "+sum(s=>s.unbrauchbar));
   const rows = list.slice().sort((a,b)=>bySk(a.erste_aufnahme, b.erste_aufnahme)).map(s => {
@@ -624,11 +631,44 @@ const RANK = {warn:0, run:1, one:2, ok:3};
 // Versionen numerisch vergleichen (0.9.10 > 0.9.9)
 function verLess(a, b){ const x = String(a).split(".").map(n => parseInt(n,10)||0), y = String(b).split(".").map(n => parseInt(n,10)||0);
   for (let i = 0; i < Math.max(x.length, y.length); i++) { if ((x[i]||0) !== (y[i]||0)) return (x[i]||0) < (y[i]||0); } return false; }
+// Sender-Angaben einer Übertragung für Kachel-Details: Schlagwort (nur bei Auffälligem) + Erklärung
+function updBad(t){   // nur der aktuelle Stand zählt (ein älterer Fehlschlag steht hinter „vorher:“)
+  const cur = String(t||"").split(/(?:^| · )vorher:/)[0];
+  return /nicht möglich|fehlgeschlagen|abgelehnt|ungültig|kein Update für dieses System|Signatur fehlt|Manifest unlesbar|not possible|failed|rejected|invalid|no update for this system|signature missing|manifest unreadable/i.test(cur); }
+function senderInfo(s){
+  const v = s.version_helfer, u = s.update_helfer || "", key = [], foot = [];
+  if (v && verLess(v, "0.9.9")) key.push(`<span class="w">Sender ${esc(v)}</span>`);
+  if (updBad(u)) key.push(`<span class="w">⚠ Update</span>`);
+  foot.push(v ? "Sender " + esc(v) + (verLess(v, "0.9.9") ? " (meldet kein Tempo)" : "") : "Sender-Version nicht gespeichert");
+  if (u) foot.push("Update beim Helfer: " + esc(u));
+  return {key, foot};
+}
+// Meldungen des Senders (ab 0.9.18): Reparaturgründe, Abbrüche mitten im Zeitraum, Fehler, Hinweise
+const REP_TXT = {groesse:"Größenangabe korrigiert", kennung:"Dateikennung repariert", chunk:"ungültiger Abschnitt im Kopf",
+  blockalign:"Formatangabe korrigiert", format:"Formatangaben von Nachbardatei", sample:"letztes Sample gekürzt", sonst:"sonstige Reparatur"};
+function meldInfo(s){
+  const m = s.meldungen, key = [], foot = [];
+  if (!m) return {key, foot};
+  const rep = m.rep || {}, mitte = m.mitte || 0, abg = (rep.offen||0) + (rep.abgeschnitten||0);
+  if (m.fehler) key.push(`<span class="w">⚠ ${m.fehler} Fehler beim Helfer</span>`);
+  if (mitte >= 3) key.push(`<span class="w">⚠ ${mitte}× Aufnahme abgebrochen</span>`);
+  const parts = [];
+  if (abg - mitte > 0) parts.push(`${abg - mitte}× Aufnahme nicht abgeschlossen (letzte Datei – normal beim Kartenwechsel)`);
+  if (mitte > 0) parts.push(`${mitte}× nicht die letzte Datei – Stromunterbrechung (Akku/Kontakte prüfen) oder mehrere Karten in einem Ordner?`);
+  Object.keys(REP_TXT).forEach(c => { if (rep[c]) parts.push(`${rep[c]}× ${REP_TXT[c]}`); });
+  if (parts.length) foot.push("Reparaturen (Dateien vollständig nutzbar): " + esc(parts.join(" · ")));
+  if (m.fehler) foot.push(`<span class="w">Fehler beim Helfer: ${m.fehler} Datei(en) nicht umgewandelt</span>` + ((m.beispiele||[]).length ? " – " + esc(m.beispiele.join(" · ")) : ""));
+  if (m.meldung) foot.push("Meldung beim Helfer: " + esc(m.meldung));
+  if ((m.hinweise||[]).length) foot.push("Hinweise beim Helfer: " + esc(m.hinweise.join(" · ")));
+  return {key, foot};
+}
 // Sender-Version der neuesten Übertragung mit Angabe; Tempo melden Sender erst ab 0.9.9
 function senderVer(list){
   const v = ((list||[]).find(s => s.version_helfer)||{}).version_helfer;
   if (!v) return ` · <span title="Keine Sender-Version gespeichert – Übertragung vor 0.9.13 abgeschlossen oder sehr alter Sender">Sender ?</span>`;
-  return verLess(v, "0.9.9") ? ` · <span class="w" title="Sender vor 0.9.9: meldet kein Tempo">Sender ${esc(v)}</span>` : ` · Sender ${esc(v)}`;
+  const u = ((list||[]).find(s => s.update_helfer)||{}).update_helfer || "";
+  const ub = updBad(u) ? ` · <span class="w" title="${esc("Update beim Helfer: " + u)}">⚠ Update</span>` : "";
+  return (verLess(v, "0.9.9") ? ` · <span class="w" title="Sender vor 0.9.9: meldet kein Tempo">Sender ${esc(v)}</span>` : ` · Sender ${esc(v)}`) + ub;
 }
 function renderTiles(sessions, evs){
   const stamps = stampsByKey(evs), now = Date.now();

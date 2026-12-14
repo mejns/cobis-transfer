@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-const appVersion = "0.9.17"
+const appVersion = "0.9.18"
 const (
 	portHelper   = 47831
 	portReceiver = 47832
@@ -315,6 +315,7 @@ func main() {
 	if !updated {
 		go func() { time.Sleep(400 * time.Millisecond); openURL(url) }()
 	}
+	updRecvRole = isRecv
 	go updateLoop()
 	if err := http.Serve(ln, guard(mux)); err != nil {
 		logf("Server beendet: %v", err)

@@ -172,6 +172,7 @@
       <span><span data-en="Recordings from:">Aufnahmen von:</span> <b id="sFirst"></b></span>
       <span><span data-en="to:">bis:</span> <b id="sLast"></b></span>
     </div>
+    <div class="muted hidden" id="repHint" style="margin-top:4px"></div>
     <p class="muted" id="cur"></p>
     <div id="runErr" class="error hidden"></div>
     <details id="notesBox" class="hidden"><summary><span data-en="Notes on individual files">Hinweise zu einzelnen Dateien</span> (<span id="nCount">0</span>)</summary><ul id="notes"></ul></details>
@@ -467,11 +468,13 @@ function render(){
     if (running0 && j.transfer && j.engpass==="umwandeln" && !convDone) hint += T(" Die Gesamtdauer bestimmt die Umwandlung.", " The total time depends on the conversion.");
     $("slowHint").textContent = hint;
     const conv = j.transfer ? (j.stage==="transfer" ? T("Wird zu CoBiS hochgeladen …", "Uploading to CoBiS …") : T("Wird umgewandelt und hochgeladen …", "Converting and uploading …")) : (j.mode==="flac" ? T("FLAC-Dateien werden geprüft …", "Checking FLAC files …") : T("Wird umgewandelt …", "Converting …"));
-    $("runTitle").textContent = {scan:T("Karte wird durchsucht …", "Searching card …"), convert:conv, done:T("Fertig ✓", "Done ✓"), stopped:T("Angehalten", "Paused"), error:T("Es ist ein Problem aufgetreten", "A problem occurred")}[j.phase] || "";
+    $("runTitle").textContent = {scan:T("Karte wird durchsucht …", "Searching card …"), convert:conv, done:(j.errors > 0 ? T("Fertig – mit Fehlern", "Done – with errors") : T("Fertig ✓", "Done ✓")), stopped:T("Angehalten", "Paused"), error:T("Es ist ein Problem aufgetreten", "A problem occurred")}[j.phase] || "";
     $("stepConv").textContent = j.transfer ? "2 · "+verb+T(" & Hochladen", " & upload") : "2 · "+verb;
     const msg = j.message || "";
     $("runMsg").textContent = (!running0 || !j.transfer || /unterbrochen|Versuch|Fortsetzung|fortgesetzt|fast voll|interrupted|try|Resum|almost full/.test(msg)) ? msg : "";
     $("sRep").textContent = j.repaired; $("sBad").textContent = j.unusable + (j.errors? " (+"+j.errors+T(" Fehler)", " errors)"):"");
+    $("repHint").classList.toggle("hidden", !(j.repaired > 0));
+    $("repHint").textContent = j.repaired > 0 ? T("Reparierte Dateien sind vollständig nutzbar – du musst nichts tun. Eine reparierte Datei je Karte ist normal (letzte Aufnahme beim Kartenwechsel).", "Repaired files are fully usable – nothing to do. One repaired file per card is normal (last recording when the card was swapped).") : "";
     $("sFirst").textContent = j.first_file_date||"–"; $("sLast").textContent = j.last_file_date||"–";
     $("cur").textContent = (j.current&&j.current.length) ? T("Gerade: ", "Now: ")+j.current.join(", ") : "";
     const notes = j.notes||[];
@@ -490,7 +493,7 @@ function render(){
     const rc = j.quittung;
     const rcBoth = rc && rc.beide_platten;
     $("stepRc").className = rcBoth ? "done" : (allDone ? "on" : "");
-    $("rcWait").classList.toggle("hidden", !(allDone && j.transfer && !rc));
+    $("rcWait").classList.toggle("hidden", !(allDone && j.transfer && !rc && !(j.errors > 0)));   // mit Fehlern kommt keine Quittung
     $("rcOk").classList.toggle("hidden", !rc);
     $("rcOk").dataset.s = rcBoth ? "beide" : "eine";   // Farben im Stil (hell bzw. dunkles Design)
     if (rcBoth) $("rcOk").innerHTML = `✅ <b>${T("Alle Daten sind bei CoBiS doppelt gesichert", "All data is stored twice at CoBiS")}</b> (${esc2(rc.komplett||rc.empfangen)}, ${rc.dateien} ${T("Dateien", "files")}).<br>${T("SD-Karte und Festplatte dürfen jetzt formatiert werden. Danke!", "The SD card and the hard drive may now be formatted. Thank you!")}`;

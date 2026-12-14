@@ -231,6 +231,13 @@ type statusFile struct {
 	FirstFile  string    `json:"erste_aufnahme,omitempty"`
 	LastFile   string    `json:"letzte_aufnahme,omitempty"`
 	Leistung   *perfInfo `json:"leistung,omitempty"` // ab 0.9.9
+	// Update-Stand des Senders (ab 0.9.18): jetzt und Ergebnis des vorigen Programmlaufs
+	Update       string `json:"update,omitempty"`
+	UpdateVorher string `json:"update_vorher,omitempty"`
+	// Meldungen (ab 0.9.18): Fehlerzahl, Meldung bei Halt/Problem, letzte Hinweise
+	Fehler   int      `json:"fehler,omitempty"`
+	Meldung  string   `json:"meldung,omitempty"`
+	Hinweise []string `json:"hinweise,omitempty"`
 }
 
 func (j *Job) writeStatusFile() {
@@ -242,11 +249,17 @@ func (j *Job) writeStatusFile() {
 	m := j.meta
 	j.mu.Unlock()
 	pf := j.perf(s)
+	updCur, updPrv := updateReport()
+	meld := ""
+	if s.Phase == "error" || s.Phase == "stopped" || (s.Phase == "done" && s.Errors > 0) {
+		meld = s.Message
+	}
 	writeJSON(filepath.Join(s.SessionDir, "status.json"), statusFile{
 		statusMeta: m, Version: appVersion, Phase: s.Phase, Updated: time.Now().Format(time.RFC3339),
 		TotalFiles: s.TotalFiles, DoneFiles: s.DoneFiles, TotalBytes: s.TotalBytes, FlacBytes: s.FlacBytes,
 		Repaired: s.Repaired, Unusable: s.Unusable, FirstFile: s.FirstFile, LastFile: s.LastFile,
-		Leistung: pf,
+		Leistung: pf, Update: updCur, UpdateVorher: updPrv,
+		Fehler: s.Errors, Meldung: meld, Hinweise: senderHinweise(s.Notes, 5),
 	})
 	// Verlauf der Leistung: alle 10 min eine Zeile (wird mit den Protokollen hochgeladen)
 	j.mu.Lock()
@@ -646,8 +659,7 @@ func (j *Job) run(ctx context.Context, src string, cfg Config) error {
 				s.Repaired++
 			case "unbrauchbar":
 				s.Unusable++
-			case "fehler":
-				s.Errors++
+				// „fehler“ nicht zählen: diese Dateien werden in diesem Lauf neu versucht (0.9.18)
 			}
 		}
 	})
@@ -762,6 +774,11 @@ loop:
 
 	// Abschluss: Manifest + Bericht.
 	all := loadState(statePath)
+	sm := summarizeState(all)
+	if sm.Mitte >= 3 { // Häufung: dem Helfer direkt sagen
+		j.note(fmt.Sprintf(tr("%d Aufnahmen mitten im Zeitraum waren nicht sauber abgeschlossen – liegen nicht mehrere Karten in diesem Ordner, bitte Akkus und Kontakte des Rekorders prüfen (Strom unterbrochen?).",
+			"%d recordings in the middle of the period were not closed properly – unless this folder holds several cards, please check the recorder's batteries and contacts (power interrupted?)."), sm.Mitte))
+	}
 	if err := writeReport(sessionDir, cfg, wavs, all, first, last, prefix, fp); err != nil {
 		return err
 	}
@@ -780,6 +797,11 @@ loop:
 		s.Message = tr("Fertig! Alle Aufnahmen sind geprüft und liegen als FLAC auf der Festplatte.", "Done! All recordings are checked and saved as FLAC on the hard drive.")
 		if s.Transfer {
 			s.Message = tr("Fertig! Alle Aufnahmen sind umgewandelt und zu CoBiS hochgeladen.", "Done! All recordings are converted and uploaded to CoBiS.")
+		}
+		s.Errors = sm.Fehler // maßgeblich ist die Dateiliste (nach Fortsetzen nicht doppelt)
+		if s.Errors > 0 {    // nicht „alle“: Dateien mit Fehler fehlen bei CoBiS
+			s.Message = fmt.Sprintf(tr("Fertig – aber %d Datei(en) konnten nicht umgewandelt werden (siehe Hinweise). Bitte die Karte noch nicht formatieren: Karte noch einmal wählen und starten, dann werden diese Dateien erneut versucht. Klappt es wieder nicht, CoBiS Bescheid geben.",
+				"Done – but %d file(s) could not be converted (see notes). Please do not format the card yet: select the card again and start, these files will be retried. If it fails again, let CoBiS know."), s.Errors)
 		}
 	})
 	return nil
@@ -917,7 +939,7 @@ func (j *Job) processFile(f srcFile, audioDir, sessionDir string, refFmt *WavFor
 	if len(wi.Repairs) > 0 {
 		e.Status = "repariert"
 		e.Repairs = wi.Repairs
-		j.note(name + tr(": repariert – ", ": repaired – ") + strings.Join(wi.Repairs, "; "))
+		j.note(name + tr(": repariert, vollständig nutzbar – ", ": repaired, fully usable – ") + strings.Join(wi.Repairs, "; "))
 	}
 	return finish(e)
 }

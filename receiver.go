@@ -42,41 +42,43 @@ type RecvConfig struct {
 }
 
 type RecvSession struct {
-	Key          string    `json:"key"` // Ordnername der Sitzung
-	Station      string    `json:"station"`
-	StationName  string    `json:"station_name"`
-	Helper       string    `json:"helfer"`
-	Recorder     string    `json:"rekorder"`
-	FirstFile    string    `json:"erste_aufnahme"`
-	LastFile     string    `json:"letzte_aufnahme"`
-	HelperPhase  string    `json:"phase_helfer"`
-	HelperUpdate string    `json:"aktualisiert_helfer"`
-	HelperVer    string    `json:"version_helfer,omitempty"` // Programmversion beim Helfer (aus status.json)
-	TotalFiles   int       `json:"dateien_gesamt"`
-	Arrived      int       `json:"angekommen"`
-	Secured      int       `json:"gesichert"`  // auf mindestens einer Platte
-	Secured2     int       `json:"gesichert2"` // auf Platte 2
-	Unusable     int       `json:"unbrauchbar"`
-	Repaired     int       `json:"repariert"`
-	BadCopies    int       `json:"pruefsummenfehler"`
-	TotalBytes   int64     `json:"wav_bytes_gesamt"`
-	FlacBytes    int64     `json:"flac_bytes_gesichert"`
-	FirstSeen    time.Time `json:"zuerst_gesehen"`
-	Complete     bool      `json:"komplett"`
-	Note         string    `json:"hinweis"`
-	Uploaded     int       `json:"hochgeladen"`     // vom Helfer in der Cloud angekommen (inkl. schon gesicherter)
-	Secured1     int       `json:"gesichert1"`      // auf Platte 1 (Gesichert: auf mind. einer Platte; Secured2: auf Platte 2)
-	Both         int       `json:"gesichert_beide"` // auf beiden Platten
-	NoDisk       bool      `json:"keine_platte"`    // keine Platte angeschlossen
-	Folder       string    `json:"ordner"`
-	Notified     bool      `json:"komplett_gemeldet,omitempty"` // „komplett“ schon einmal gemeldet
-	ReceiptBoth  bool      `json:"quittung_beide,omitempty"`    // Quittung „auf beiden Platten“ an den Helfer gesendet
-	Leistung     *perfInfo `json:"leistung,omitempty"`          // Leistung beim Helfer (ab Sender 0.9.9)
-	Eingelesen   string    `json:"eingelesen,omitempty"`        // Karte im Sender eingelesen (ab 0.9.12)
-	AkkuLetzte   float64   `json:"akku_letzte,omitempty"`       // letzte Akkuspannung laut Rekorder-Log (V)
-	AkkuMax      float64   `json:"akku_max,omitempty"`          // höchste Akkuspannung laut Rekorder-Log (V)
-	Format       int       `json:"format,omitempty"`            // 2 = ab 0.9.8 (gleichwertige Platten)
-	Extern       bool      `json:"extern,omitempty"`            // außerhalb des Tools übertragen (z. B. OneDrive), von Hand als erledigt markiert
+	Key          string      `json:"key"` // Ordnername der Sitzung
+	Station      string      `json:"station"`
+	StationName  string      `json:"station_name"`
+	Helper       string      `json:"helfer"`
+	Recorder     string      `json:"rekorder"`
+	FirstFile    string      `json:"erste_aufnahme"`
+	LastFile     string      `json:"letzte_aufnahme"`
+	HelperPhase  string      `json:"phase_helfer"`
+	HelperUpdate string      `json:"aktualisiert_helfer"`
+	HelperVer    string      `json:"version_helfer,omitempty"` // Programmversion beim Helfer (aus status.json)
+	HelperUpd    string      `json:"update_helfer,omitempty"`  // Update-Stand beim Helfer (ab Sender 0.9.18)
+	Meld         *SenderMeld `json:"meldungen,omitempty"`      // Reparaturen/Fehler/Hinweise des Senders (ab 0.9.18)
+	TotalFiles   int         `json:"dateien_gesamt"`
+	Arrived      int         `json:"angekommen"`
+	Secured      int         `json:"gesichert"`  // auf mindestens einer Platte
+	Secured2     int         `json:"gesichert2"` // auf Platte 2
+	Unusable     int         `json:"unbrauchbar"`
+	Repaired     int         `json:"repariert"`
+	BadCopies    int         `json:"pruefsummenfehler"`
+	TotalBytes   int64       `json:"wav_bytes_gesamt"`
+	FlacBytes    int64       `json:"flac_bytes_gesichert"`
+	FirstSeen    time.Time   `json:"zuerst_gesehen"`
+	Complete     bool        `json:"komplett"`
+	Note         string      `json:"hinweis"`
+	Uploaded     int         `json:"hochgeladen"`     // vom Helfer in der Cloud angekommen (inkl. schon gesicherter)
+	Secured1     int         `json:"gesichert1"`      // auf Platte 1 (Gesichert: auf mind. einer Platte; Secured2: auf Platte 2)
+	Both         int         `json:"gesichert_beide"` // auf beiden Platten
+	NoDisk       bool        `json:"keine_platte"`    // keine Platte angeschlossen
+	Folder       string      `json:"ordner"`
+	Notified     bool        `json:"komplett_gemeldet,omitempty"` // „komplett“ schon einmal gemeldet
+	ReceiptBoth  bool        `json:"quittung_beide,omitempty"`    // Quittung „auf beiden Platten“ an den Helfer gesendet
+	Leistung     *perfInfo   `json:"leistung,omitempty"`          // Leistung beim Helfer (ab Sender 0.9.9)
+	Eingelesen   string      `json:"eingelesen,omitempty"`        // Karte im Sender eingelesen (ab 0.9.12)
+	AkkuLetzte   float64     `json:"akku_letzte,omitempty"`       // letzte Akkuspannung laut Rekorder-Log (V)
+	AkkuMax      float64     `json:"akku_max,omitempty"`          // höchste Akkuspannung laut Rekorder-Log (V)
+	Format       int         `json:"format,omitempty"`            // 2 = ab 0.9.8 (gleichwertige Platten)
+	Extern       bool        `json:"extern,omitempty"`            // außerhalb des Tools übertragen (z. B. OneDrive), von Hand als erledigt markiert
 }
 
 type RecvEvent struct {
@@ -717,6 +719,7 @@ func (r *Receiver) processSession(ctx context.Context, rm Remote, cs *cloudSessi
 		s.Station, s.StationName, s.Helper, s.Recorder = st.Station, st.StationName, st.Helper, st.Recorder
 		s.FirstFile, s.LastFile, s.HelperPhase, s.HelperUpdate = st.FirstFile, st.LastFile, st.Phase, st.Updated
 		s.HelperVer = st.Version
+		s.HelperUpd = helperUpdText(st)
 		s.Leistung = st.Leistung
 		if st.Eingelesen != "" {
 			s.Eingelesen = st.Eingelesen
@@ -811,6 +814,7 @@ func (r *Receiver) processSession(ctx context.Context, rm Remote, cs *cloudSessi
 		}
 	}
 
+	meldSum := summarizeState(state) // außerhalb der Sperre (bei großen Karten etwas Rechenzeit)
 	r.mu.Lock()
 	if s.Extern { // während dieses Durchlaufs als extern markiert: nicht überschreiben
 		r.mu.Unlock()
@@ -830,6 +834,11 @@ func (r *Receiver) processSession(ctx context.Context, rm Remote, cs *cloudSessi
 	}
 	s.Arrived, s.Secured, s.Secured1, s.Secured2, s.Both = arrived, secured, sec1, sec2, both
 	s.Unusable, s.Repaired, s.FlacBytes, s.Note, s.Uploaded = unusable, repaired, flacBytes, note, uploaded
+	if m := applyStatusMeld(meldSum, st, false); !m.empty() {
+		s.Meld = m
+	} else {
+		s.Meld = nil
+	}
 	s.BadCopies = badCountFor(key)
 	s.NoDisk = !lines[0].ok && !lines[1].ok
 	if folder != "" {
@@ -1247,4 +1256,16 @@ func (r *Receiver) markExtern(key string, undo bool) error {
 	r.persist()
 	r.sevent("info", s, "Außerhalb übertragen – erledigt", "Als außerhalb des Tools übertragen markiert (erledigt): "+name+" ("+key+")")
 	return nil
+}
+
+// helperUpdText: Update-Stand des Senders für die Anzeige („jetzt“ und vom vorigen Lauf).
+func helperUpdText(st statusFile) string {
+	t := strings.TrimSpace(st.Update)
+	if p := strings.TrimSpace(st.UpdateVorher); p != "" && (t == "" || !strings.Contains(p, t)) {
+		if t != "" {
+			t += " · "
+		}
+		t += "vorher: " + p
+	}
+	return t
 }

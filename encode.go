@@ -136,7 +136,7 @@ func EncodeFlac(src string, wi *WavInfo, dst string, origName string, onRead pro
 				}
 				if err := enc.WriteFrame(fr); err != nil {
 					enc.Close()
-					return nil, fmt.Errorf("FLAC-Kodierung: %w", err)
+					return nil, fmt.Errorf(tr("FLAC-Kodierung: %w", "FLAC encoding: %w"), err)
 				}
 			}
 		}
@@ -145,7 +145,7 @@ func EncodeFlac(src string, wi *WavInfo, dst string, origName string, onRead pro
 		}
 		if rerr != nil {
 			enc.Close()
-			return nil, fmt.Errorf("Lesefehler: %w", rerr)
+			return nil, fmt.Errorf(tr("Lesefehler: %w", "read error: %w"), rerr)
 		}
 	}
 	if err := enc.Close(); err != nil {

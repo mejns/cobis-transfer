@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -45,6 +46,9 @@ var (
 	smallMu    sync.Mutex
 	smallSent  = map[string]string{} // Sitzung/Datei → zuletzt gesendeter Stand (Größe+mtime)
 	statusSent = map[string]time.Time{}
+	// statusRunning: laufende Status-Uploads – ein Update-Neustart wartet darauf, damit der
+	// Schluss-Status „fertig“ sicher in der Cloud ankommt (ab 0.9.18)
+	statusRunning atomic.Int32
 )
 
 // pushSmall lädt eine kleine Protokolldatei hoch, wenn sie sich geändert hat.
@@ -88,7 +92,9 @@ func pushStatus(sessionDir, trDir, station string, force bool) {
 	}
 	statusSent[name] = time.Now()
 	smallMu.Unlock()
+	statusRunning.Add(1)
 	go func() {
+		defer statusRunning.Add(-1)
 		rm, err := openRemote(accessFor(station))
 		if err != nil {
 			return

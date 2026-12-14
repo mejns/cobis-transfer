@@ -75,7 +75,7 @@ func AnalyzeWav(path string) (*WavInfo, error) {
 	}
 	riffSize := int64(binary.LittleEndian.Uint32(head[4:8]))
 	if riffSize+8 != st.Size() {
-		info.Repairs = append(info.Repairs, tr("RIFF-Größe im Kopf passte nicht zur Dateigröße", "RIFF size in header did not match the file size"))
+		info.Repairs = append(info.Repairs, tr("Größenangabe im Dateikopf korrigiert", "size entry in file header corrected"))
 	}
 
 	// Chunks der Reihe nach durchgehen.
@@ -162,7 +162,7 @@ func finishData(info *WavInfo, declared int64) {
 	use := declared
 	switch {
 	case declared == 0 || declared == 0xFFFFFFFF:
-		info.Repairs = append(info.Repairs, tr("Länge der Audiodaten fehlte im Kopf (typisch nach Stromausfall)", "length of audio data missing in header (typical after power loss)"))
+		info.Repairs = append(info.Repairs, tr("Aufnahme war nicht sauber abgeschlossen (z. B. Karte entnommen oder Strom weg) – Audiodaten vollständig übernommen", "recording was not closed properly (e.g. card removed or power lost) – audio data fully kept"))
 		use = avail
 	case declared > avail:
 		info.Repairs = append(info.Repairs, tr("Datei ist abgeschnitten – vorhandener Teil wird übernommen", "file is truncated – the existing part is kept"))

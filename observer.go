@@ -263,6 +263,17 @@ func (r *Receiver) observeOnce() {
 			if st.Phase != "" {
 				s.HelperPhase, s.HelperUpdate = st.Phase, st.Updated
 				s.HelperVer = st.Version
+				s.HelperUpd = helperUpdText(st)
+				var base *SenderMeld // Ralphs Auswertung bleibt, Sender-Angaben kommen dazu (auf einer Kopie)
+				if s.Meld != nil {
+					c := *s.Meld
+					base = &c
+				}
+				if m := applyStatusMeld(base, st, base == nil); !m.empty() {
+					s.Meld = m
+				} else if base != nil {
+					s.Meld = nil // nichts mehr zu melden
+				}
 				s.Helper, s.Recorder = st.Helper, st.Recorder
 				if st.TotalFiles > 0 {
 					s.TotalFiles = st.TotalFiles
