@@ -16,7 +16,9 @@ permissions:
 
 jobs:
   mac-pruefen:
-    runs-on: macos-latest
+    # Intel-Mac: Macs mit Apple-Chip sind bei GitHub oft knapp (Läufe blieben am 14.12. in der
+    # Warteschlange); codesign prüft die Signatur für Apple-Chip auch hier.
+    runs-on: macos-15-intel
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4

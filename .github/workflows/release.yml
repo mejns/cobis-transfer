@@ -101,7 +101,9 @@ jobs:
     # Mac-Paket (Apple-Chip) so signieren, wie Programmdatei_erstellen es tut, und mit Apples
     # codesign prüfen (ab 0.9.19). Schlägt das fehl, wird nicht veröffentlicht.
     needs: build
-    runs-on: macos-latest
+    # Intel-Mac: Macs mit Apple-Chip sind bei GitHub oft knapp (Läufe blieben am 14.12. in der
+    # Warteschlange); codesign prüft die Signatur für Apple-Chip auch hier.
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
 
