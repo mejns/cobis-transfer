@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"syscall"
 )
 
@@ -97,4 +98,33 @@ func downloadsDir() string {
 		return ""
 	}
 	return filepath.Join(h, "Downloads")
+}
+
+// macDetach (ab 0.9.19): Auf dem Mac startet LaunchServices das App-Paket und hält es für
+// „geöffnet“, solange der Prozess läuft. Da der Sender keine Mac-Oberfläche hat (nur Browser),
+// kann er die Anfrage beim zweiten Doppelklick nicht beantworten – der Finder meldet dann
+// „Das Programm … ist nicht mehr geöffnet“. Deshalb startet der von macOS gestartete Prozess
+// das eigentliche Programm abgekoppelt (eigene Sitzung) und beendet sich sofort. Ein weiterer
+// Doppelklick startet so wieder neu, findet das laufende Programm und öffnet nur das Fenster.
+func macDetach() bool {
+	if runtime.GOOS != "darwin" || os.Getenv("COBIS_KIND") == "1" {
+		return false
+	}
+	if _, err := os.Stat(filepath.Join(appDir, "kein-abkoppeln")); err == nil {
+		// Notschalter: leere Datei ~/Library/Application Support/CoBiS-Transfer/kein-abkoppeln
+		// (z. B. per touch) → Start wie bis 0.9.18
+		return false
+	}
+	exe, err := os.Executable()
+	if err != nil || !strings.Contains(exe, ".app/Contents/MacOS/") {
+		return false // nur im App-Paket (Terminal-Start einer losen Datei bleibt wie bisher)
+	}
+	cmd := exec.Command(exe, os.Args[1:]...)
+	cmd.Env = append(os.Environ(), "COBIS_KIND=1")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := cmd.Start(); err != nil {
+		return false // dann eben selbst weiterlaufen (Verhalten wie bis 0.9.18)
+	}
+	cmd.Process.Release()
+	return true
 }

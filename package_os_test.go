@@ -41,6 +41,14 @@ func TestPackageLinuxMac(t *testing.T) {
 		t.Fatalf("linux preset: %+v %v", q, err)
 	}
 
+	// Mac: echte Mac-Programmdatei nötig (ab 0.9.19 wird das Paket signiert)
+	macBin, err := os.ReadFile(macTestBinary(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	macTpl := filepath.Join(dir, "vorlage_mac")
+	os.WriteFile(macTpl, macBin, 0o755)
+	t.Setenv("COBIS_P_VORLAGE", macTpl)
 	t.Setenv("COBIS_P_OS", "darwin-arm64")
 	if rc := deliverPackage(p, out, "CoBiS-Sender_S11_Norderney_EN"); rc != 0 {
 		t.Fatal("mac rc", rc)
@@ -59,10 +67,13 @@ func TestPackageLinuxMac(t *testing.T) {
 		rc.Close()
 		os.WriteFile(dst, b, zf.Mode())
 		if zf.Name == "CoBiS-Sender.app/Contents/MacOS/CoBiS-Sender" {
-			if zf.Mode()&0o111 == 0 || string(b) != "\x7fELF-programm" {
-				t.Fatal("Mac-Programm verändert oder nicht ausführbar")
+			if _, perr := parseMachoSig(b); zf.Mode()&0o111 == 0 || perr != nil {
+				t.Fatal("Mac-Programm ungültig oder nicht ausführbar", perr)
 			}
 		}
+	}
+	if _, err := os.Stat(filepath.Join(ex, "CoBiS-Sender.app", "Contents", "_CodeSignature", "CodeResources")); err != nil {
+		t.Fatal("Signatur (CodeResources) fehlt im Paket")
 	}
 	q, err := readMacPreset(filepath.Join(ex, "CoBiS-Sender.app", "Contents", "MacOS", "CoBiS-Sender"))
 	if err != nil || q == nil || !reflect.DeepEqual(*q, p) {

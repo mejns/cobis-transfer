@@ -7,9 +7,9 @@ package main
 //   windows        → …​.zip (exe unverändert + cobis-einrichtung.json, ab 0.9.2)
 //   linux          → …_Linux.tar.gz (Programm ausführbar + LIESMICH)
 //   darwin-arm64/
-//   darwin-amd64   → …_Mac.zip mit CoBiS-Sender.app; das Programm bleibt unverändert
-//                    (Apple-Signatur), die Einrichtung liegt als Datei in
-//                    Contents/Resources/cobis-einrichtung.json.
+//   darwin-amd64   → …_Mac.zip mit CoBiS-Sender.app; die Einrichtung liegt als Datei in
+//                    Contents/Resources/cobis-einrichtung.json. Apple-Chip: das Paket wird
+//                    dabei ad-hoc signiert (macsign.go, ab 0.9.19); Intel bleibt unsigniert.
 
 import (
 	"archive/tar"
@@ -17,6 +17,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -134,15 +135,32 @@ func writeMacPackage(tpl, dst string, p Preset) (string, error) {
 		return err
 	}
 	app := "CoBiS-Sender.app/Contents/"
+	info := []byte(macInfoPlist(appVersion))
+	// Vollständige Ad-hoc-Signatur des Pakets (Programm + Info.plist + Einrichtung), sonst hält
+	// macOS auf Macs mit Apple-Chip das Paket für beschädigt (ab 0.9.19, macsign.go)
+	signed, codeRes, err := signMacBundle(bin, info, map[string][]byte{"Resources/" + macPresetName: js}, "de.cobis.sender")
+	if errors.Is(err, errNoMacSig) { // Intel: unsigniert wie bisher
+		signed, codeRes, err = bin, nil, nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("Mac-Paket signieren: %w", err)
+	}
 	files := []struct {
 		name string
 		mode os.FileMode
 		data []byte
 	}{
-		{app + "Info.plist", 0o644, []byte(macInfoPlist(appVersion))},
-		{app + "MacOS/CoBiS-Sender", 0o755, bin},
+		{app + "Info.plist", 0o644, info},
+		{app + "MacOS/CoBiS-Sender", 0o755, signed},
 		{app + "Resources/" + macPresetName, 0o644, js},
 		{"LIESMICH_README.txt", 0o644, []byte(readmeMac())},
+	}
+	if codeRes != nil {
+		files = append(files, struct {
+			name string
+			mode os.FileMode
+			data []byte
+		}{app + "_CodeSignature/CodeResources", 0o644, codeRes})
 	}
 	for _, f := range files {
 		if err := add(f.name, f.mode, f.data); err != nil {
@@ -195,12 +213,20 @@ func readmeLinux(base string) string {
 
 func readmeMac() string {
 	return "CoBiS-Sender (Mac)\r\n\r\n" +
-		"DE: 1. CoBiS-Sender.app in den Ordner „Programme“ ziehen.\r\n" +
-		"    2. Beim ersten Start: Rechtsklick auf CoBiS-Sender → „Öffnen“ → nochmals „Öffnen“\r\n" +
-		"       (oder Systemeinstellungen → Datenschutz & Sicherheit → „Trotzdem öffnen“).\r\n" +
+		"DE: 1. CoBiS-Sender.app in den Ordner „Programme“ ziehen und von dort starten.\r\n" +
+		"    2. Beim ersten Start meldet macOS, dass es den Entwickler nicht prüfen kann: mit „Fertig“\r\n" +
+		"       schließen, dann Systemeinstellungen → Datenschutz & Sicherheit → unten „Dennoch öffnen“,\r\n" +
+		"       Passwort des Macs eingeben (ältere macOS: Rechtsklick auf CoBiS-Sender → „Öffnen“).\r\n" +
+		"       Danach startet er normal per Doppelklick.\r\n" +
+		"       Klappt beides nicht, im Terminal eingeben:\r\n" +
+		"       xattr -dr com.apple.quarantine /Applications/CoBiS-Sender.app\r\n" +
 		"    3. Es öffnet sich der Browser mit dem CoBiS-Sender.\r\n\r\n" +
-		"EN: 1. Drag CoBiS-Sender.app into the “Applications” folder.\r\n" +
-		"    2. First start: right-click CoBiS-Sender → “Open” → “Open” again\r\n" +
-		"       (or System Settings → Privacy & Security → “Open Anyway”).\r\n" +
+		"EN: 1. Drag CoBiS-Sender.app into the “Applications” folder and start it from there.\r\n" +
+		"    2. On first start macOS says it cannot verify the developer: close it with “Done”, then\r\n" +
+		"       System Settings → Privacy & Security → “Open Anyway” at the bottom, enter the Mac's\r\n" +
+		"       password (older macOS: right-click CoBiS-Sender → “Open”).\r\n" +
+		"       After that it starts normally by double-click.\r\n" +
+		"       If neither works, enter in Terminal:\r\n" +
+		"       xattr -dr com.apple.quarantine /Applications/CoBiS-Sender.app\r\n" +
 		"    3. Your browser opens with the CoBiS sender.\r\n"
 }

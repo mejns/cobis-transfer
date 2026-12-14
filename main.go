@@ -13,12 +13,13 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
 )
 
-const appVersion = "0.9.18"
+const appVersion = "0.9.19"
 const (
 	portHelper   = 47831
 	portReceiver = 47832
@@ -44,6 +45,9 @@ func main() {
 	initAppDir()
 	if len(os.Args) > 1 && os.Args[1] == "--paket" {
 		os.Exit(runPackageCLI())
+	}
+	if macDetach() { // Mac: Programm abgekoppelt starten, damit ein zweiter Doppelklick geht
+		return
 	}
 	isRecv := receiverMode()
 	observer = observerByName()
@@ -72,7 +76,10 @@ func main() {
 			ln, err = net.Listen("tcp", addr)
 		}
 	}
-	if err != nil && takeOver(addr, presetApplied || os.Getenv("COBIS_INSTALLED") == "1") {
+	// Mac: die Einrichtung liegt im Paket und wird bei jedem Start gelesen – das ist kein Grund,
+	// eine laufende gleiche Version abzulösen (sonst beendet ein zweiter Doppelklick den Sender)
+	force := (presetApplied && runtime.GOOS != "darwin") || os.Getenv("COBIS_INSTALLED") == "1"
+	if err != nil && takeOver(addr, force) {
 		// ältere Version wurde beendet – Port erneut versuchen
 		for i := 0; i < 20 && err != nil; i++ {
 			time.Sleep(250 * time.Millisecond)

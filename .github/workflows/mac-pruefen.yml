@@ -1,0 +1,37 @@
+# Mac-Prüfung ohne Veröffentlichung (ab 0.9.19): läuft bei jedem Hochladen auf main (auch
+# „Nur hochladen und prüfen“ in Veroeffentlichen.cmd) und von Hand (Actions → Run workflow).
+# Baut die Mac-Programmdatei (Apple-Chip) wie das Release, signiert das Paket wie
+# Programmdatei_erstellen und prüft es mit Apples codesign. Erst wenn das grün ist, die
+# Version veröffentlichen – der Release-Workflow prüft dasselbe noch einmal.
+
+name: Mac-Prüfung
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mac-pruefen:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Mac-Programmdatei bauen (wie im Release)
+        run: |
+          mkdir -p out
+          GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o out/cobis_darwin_arm64 .
+
+      - name: Mac-Paket signieren und prüfen
+        run: |
+          export COBIS_CI_MAC=1
+          COBIS_MAC_BIN="$PWD/out/cobis_darwin_arm64" go test -count=1 -run 'TestMacBundleCodesign|TestSignMacBundleStructure' -v .
+          go test -count=1 -run 'TestMacBundleCodesign' -v .

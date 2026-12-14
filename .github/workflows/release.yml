@@ -2,6 +2,7 @@
 #
 #  build   → Version prüfen, go vet, Tests (inkl. lang_test), Programmdateien für Windows/Mac/Linux
 #            (Windows mit Datei-Metadaten: Produktname CoBiS-Transfer, Version)
+#  mac-pruefen → Mac-Paket (Apple-Chip) signieren und auf einem Mac mit codesign prüfen
 #  sign    → Windows-exe an SignPath; wartet, bis Jonas die Signierung freigibt
 #            (läuft nur, wenn die Repository-Variable SIGNPATH_ORGANIZATION_ID gesetzt ist)
 #  publish → manifest.json mit dem Update-Schlüssel (Secret COBIS_UPDATE_KEY) signieren,
@@ -95,8 +96,33 @@ jobs:
             out/cobis_linux_amd64
           if-no-files-found: error
 
-  sign:
+  mac-pruefen:
+    timeout-minutes: 20
+    # Mac-Paket (Apple-Chip) so signieren, wie Programmdatei_erstellen es tut, und mit Apples
+    # codesign prüfen (ab 0.9.19). Schlägt das fehl, wird nicht veröffentlicht.
     needs: build
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: other
+          path: out
+
+      - name: Mac-Paket signieren und prüfen
+        run: |
+          chmod +x out/cobis_darwin_arm64
+          export COBIS_CI_MAC=1
+          COBIS_MAC_BIN="$PWD/out/cobis_darwin_arm64" go test -count=1 -run 'TestMacBundleCodesign|TestSignMacBundleStructure' -v .
+          go test -count=1 -run 'TestMacBundleCodesign' -v .
+
+  sign:
+    needs: [build, mac-pruefen]
     if: vars.SIGNPATH_ORGANIZATION_ID != ''
     runs-on: ubuntu-latest
     timeout-minutes: 360
@@ -128,8 +154,8 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [build, sign]
-    if: ${{ !cancelled() && needs.build.result == 'success' && (needs.sign.result == 'success' || needs.sign.result == 'skipped') }}
+    needs: [build, sign, mac-pruefen]
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.mac-pruefen.result == 'success' && (needs.sign.result == 'success' || needs.sign.result == 'skipped') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write

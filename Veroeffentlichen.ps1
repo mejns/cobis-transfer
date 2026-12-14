@@ -41,6 +41,8 @@ try {
   Write-Host "  $notes"
   if ($notes -notmatch ('^' + [regex]::Escape($ver) + ':')) { Write-Host ("  Hinweis: release_notes.txt beginnt nicht mit '{0}:'." -f $ver) -ForegroundColor Yellow }
 
+  # Nur hochladen (ohne Version) – z. B. damit GitHub zuerst die Mac-Prüfung fährt (ab 0.9.19)
+  $nurPruefen = ((Read-Host 'Was tun? [1] Veröffentlichen  [2] Nur hochladen und Mac-Prüfung abwarten (Enter = 1)').Trim() -eq '2')
   # Tag schon vorhanden?
   $vorhanden = $true
   try { Api Get "$api/git/ref/tags/$tag" | Out-Null } catch { if ((Status $_) -eq 404) { $vorhanden = $false } else { throw } }
@@ -91,6 +93,14 @@ try {
     Write-Host "Code hochgeladen ($neu geänderte Dateien, $($eintraege.Count) insgesamt)."
   } else { Write-Host 'Code unverändert.' }
 
+  if ($nurPruefen) {
+    Write-Host ''
+    Write-Host 'Nur hochgeladen – keine Version gesetzt. GitHub prüft jetzt das Mac-Paket (ca. 5 Minuten):' -ForegroundColor Green
+    Write-Host "  https://github.com/$repo/actions  (Workflow Mac-Prüfung)"
+    Write-Host 'Ist sie grün, Veroeffentlichen.cmd noch einmal starten und [1] wählen.'
+    Start-Process "https://github.com/$repo/actions"
+    Ende 'Fertig.' Green
+  }
   Api Post "$api/git/refs" @{ ref = "refs/tags/$tag"; sha = $commit } | Out-Null
   Write-Host "Tag $tag gesetzt." -ForegroundColor Green
   Write-Host ''

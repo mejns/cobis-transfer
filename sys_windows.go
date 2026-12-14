@@ -124,3 +124,6 @@ func downloadsDir() string {
 	}
 	return syscall.UTF16ToString(unsafe.Slice(p, n))
 }
+
+// macDetach: nur auf dem Mac (sys_unix.go).
+func macDetach() bool { return false }
