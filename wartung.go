@@ -61,6 +61,7 @@ var wartungStart = map[string]string{
 var wartungKorrektur = map[string]struct{ alt, neu, von string }{
 	"S11": {"2026-10-15", "2026-10-17", "Korrektur Jonas 13.12.2026 (Wartung Norderney am 17.10.)"},
 	"S20": {"2026-10-19", "2026-10-15", "Aufbau (Aufnahmestart laut Tabelle; seitdem nicht gewartet, Jonas 13.12.2026)"},
+	"S9":  {"2026-06-16", "2026-12-01", "Jonas 15.12.2026 (Wartung Borkum am 01.12., Daten per Post)"},
 }
 
 // wartungNachtrag: Stationen ohne Wartungstag bekommen vorläufig einen ungefähren Tag (Stand

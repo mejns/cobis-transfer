@@ -19,7 +19,7 @@ import (
 	"time"
 )
 
-const appVersion = "0.9.19"
+const appVersion = "0.9.20"
 const (
 	portHelper   = 47831
 	portReceiver = 47832

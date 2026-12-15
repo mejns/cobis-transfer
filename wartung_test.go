@@ -119,6 +119,9 @@ func TestWartungKorrekturNorderney(t *testing.T) {
 		t.Fatalf("Cloud: %+v", m)
 	}
 	// Saaremaa auf den Aufbau, vorläufige Nachträge nur für Stationen ohne Eintrag (S12 hat einen)
+	if m["S9"].Datum != "2026-12-01" || m["S9"].Vorlaeufig {
+		t.Fatalf("Borkum: %+v", m["S9"])
+	}
 	if m["S20"].Datum != "2026-10-15" || m["S12"].Vorlaeufig || !m["S21"].Vorlaeufig || m["S21"].Datum != "2026-10-04" || !m["S14"].Vorlaeufig || m["S16"].Datum != "2026-11-22" || !m["S16"].Vorlaeufig || m["S32"].Datum != "2026-06-03" || m["S13"].Datum != "2026-10-01" || !m["S32"].Vorlaeufig || !m["S13"].Vorlaeufig || m["S13"].Von != wartungNachtragVon["S13"] || m["S18"].Datum != "2026-04-19" || m["S19"].Datum != "2026-04-10" || !m["S18"].Vorlaeufig || !m["S19"].Vorlaeufig || m["S18"].Von != wartungNachtragVon["S18"] {
 		t.Fatalf("Nachtrag: %+v", m)
 	}
