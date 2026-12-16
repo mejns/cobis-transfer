@@ -55,13 +55,28 @@ var wartungStart = map[string]string{
 	"S11": "2026-10-15", "S20": "2026-10-19", "S23": "2026-10-15",
 }
 
-// wartungKorrektur: einzelne falsche Werte der Tabellen-Übernahme, von Jonas berichtigt.
-// Ersetzt wird nur, solange der Eintrag noch genau der alte Tabellenwert ist – ein später
-// eingetragener Tag bleibt unberührt.
-var wartungKorrektur = map[string]struct{ alt, neu, von string }{
-	"S11": {"2026-10-15", "2026-10-17", "Korrektur Jonas 13.12.2026 (Wartung Norderney am 17.10.)"},
-	"S20": {"2026-10-19", "2026-10-15", "Aufbau (Aufnahmestart laut Tabelle; seitdem nicht gewartet, Jonas 13.12.2026)"},
-	"S9":  {"2026-06-16", "2026-12-01", "Jonas 15.12.2026 (Wartung Borkum am 01.12., Daten per Post)"},
+// wartungKorrektur: von Jonas berichtigte oder neu aus der Tabelle übernommene Wartungstage
+// (gleicher Tag = vorläufigen Wert bestätigen). Je Station ein Eintrag; „alt“ = der zu ersetzende Wert.
+// Ersetzt wird nur, solange der Eintrag noch genau der alte Wert aus der Tabelle oder ein
+// vorläufiger Tag ist – ein später von Hand eingetragener Tag bleibt unberührt.
+var wartungKorrektur = map[string]struct{ alt, neu, von, altVon string }{
+	// Norderney: 0.9.16 setzte 17.10.; laut Jonas (15.12.) gilt der Tabellenwert 15.10. Herkunft
+	// bewusst nicht „Tabelle…“, sonst setzte ein Empfänger mit 0.9.16–0.9.20 wieder 17.10.
+	"S11": {"2026-10-17", "2026-10-15", "Jonas 15.12.2026 (laut Tabelle: Wartung Norderney am 15.10.)", "Korrektur Jonas 13.12.2026 (Wartung Norderney am 17.10.)"},
+	// Saaremaa: 0.9.17 setzte den Aufbau (15.10.) – laut Jonas (15.12.) war am 19.10. doch Wartung.
+	// altVon: auch diesen früheren Korrektur-Eintrag ersetzen (er beginnt nicht mit „Tabelle“).
+	"S20": {"2026-10-15", "2026-10-19", "Jonas 15.12.2026 (Wartung Saaremaa am 19.10.)", "Aufbau (Aufnahmestart laut Tabelle; seitdem nicht gewartet, Jonas 13.12.2026)"},
+	"S9":  {"2026-06-16", "2026-12-01", "Jonas 15.12.2026 (Wartung Borkum am 01.12., Daten per Post)", ""},
+	"S14": {"2025-10-29", "2026-10-20", "Jonas 15.12.2026 (Wartung Nigehörn am 20.10.)", ""}, // ersetzt den vorläufigen Tabellenwert
+	// Neue Wartungstage aus der Tabelle (Spalte „Datum letzte Wartung“, Stand 15.12.2026) – ersetzen
+	// die vorläufigen Werte; gleicher Tag = bestätigt (dann fest)
+	"S12": {"2026-07-01", "2026-07-01", "Tabelle 15.12.2026 (Datum letzte Wartung)", ""},
+	"S15": {"2026-03-23", "2026-09-03", "Tabelle 15.12.2026 (Datum letzte Wartung)", ""},
+	"S17": {"2026-04-29", "2026-09-28", "Tabelle 15.12.2026 (Datum letzte Wartung)", ""},
+	"S18": {"2026-04-19", "2026-09-06", "Tabelle 15.12.2026 (Datum letzte Wartung)", ""},
+	"S19": {"2026-04-10", "2026-09-10", "Tabelle 15.12.2026 (Datum letzte Wartung)", ""},
+	"S21": {"2026-10-04", "2026-10-04", "Tabelle 15.12.2026 (Datum letzte Wartung)", ""},
+	"S16": {"2026-11-22", "2026-11-22", "Jonas 15.12.2026 (laut Tabelle: Wartung Kap Arkona am 22.11.)", ""}, // vorläufig → fest
 }
 
 // wartungNachtrag: Stationen ohne Wartungstag bekommen vorläufig einen ungefähren Tag (Stand
@@ -99,7 +114,7 @@ func applyWartungKorrektur(m map[string]Wartung) bool {
 		}
 	}
 	for st, k := range wartungKorrektur {
-		if w, ok := m[st]; ok && w.Datum == k.alt && strings.HasPrefix(w.Von, "Tabelle") {
+		if w, ok := m[st]; ok && w.Datum == k.alt && w.Von != k.von && (strings.HasPrefix(w.Von, "Tabelle") || w.Vorlaeufig || (k.altVon != "" && w.Von == k.altVon)) {
 			m[st] = Wartung{Datum: k.neu, Von: k.von, Zeit: "2026-12-13T12:00:00+01:00"}
 			changed = true
 		}

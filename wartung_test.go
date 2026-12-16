@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -27,7 +28,7 @@ func TestWartungSeedAndSet(t *testing.T) {
 	if err := setWartung("S4", "2026-12-01"); err == nil {
 		t.Fatal("festgesetzten Wartungstag überschrieben")
 	}
-	if err := setWartung("S12", "2026-12-01"); err != nil {
+	if err := setWartung("S13", "2026-12-01"); err != nil {
 		t.Fatal(err)
 	}
 	if err := setWartung("S2", "2099-01-01"); err == nil {
@@ -39,7 +40,7 @@ func TestWartungSeedAndSet(t *testing.T) {
 	var m map[string]Wartung
 	b, _ := os.ReadFile(filepath.Join(cloud, ".cobis", "wartung.json"))
 	json.Unmarshal(b, &m)
-	if m["S4"].Datum != "2026-11-26" || m["S12"].Datum != "2026-12-01" || m["S1"].Datum != "2026-10-30" {
+	if m["S4"].Datum != "2026-11-26" || m["S13"].Datum != "2026-12-01" || m["S1"].Datum != "2026-10-30" {
 		t.Fatalf("Cloud: %+v", m)
 	}
 	if m["S5"].Datum == "" {
@@ -47,7 +48,7 @@ func TestWartungSeedAndSet(t *testing.T) {
 	}
 	// erneutes Lesen überschreibt nicht mit der Übernahme
 	refreshWartung(context.Background(), rm)
-	if wartungSnapshot()["S12"].Datum != "2026-12-01" {
+	if wartungSnapshot()["S13"].Datum != "2026-12-01" {
 		t.Fatal("Eintrag überschrieben")
 	}
 }
@@ -76,13 +77,13 @@ func TestWartungSetBeforeSeed(t *testing.T) {
 	wartungMu.Lock()
 	wartungSeen, wartungCache = false, map[string]Wartung{}
 	wartungMu.Unlock()
-	if err := setWartung("S12", "2026-11-01"); err != nil {
+	if err := setWartung("S13", "2026-11-01"); err != nil {
 		t.Fatal(err)
 	}
 	var m map[string]Wartung
 	b, _ := os.ReadFile(filepath.Join(cloud, ".cobis", "wartung.json"))
 	json.Unmarshal(b, &m)
-	if m["S12"].Datum != "2026-11-01" || m["S4"].Datum != "2026-11-26" || len(m) != len(wartungStart)+len(wartungNachtrag) { // S12 gehört zu den Nachträgen, hier von Hand eingetragen
+	if m["S13"].Datum != "2026-11-01" || m["S4"].Datum != "2026-11-26" || len(m) != len(wartungStart)+len(wartungNachtrag) { // S13 gehört zu den Nachträgen, hier von Hand eingetragen
 		t.Fatalf("Cloud: %+v", m)
 	}
 }
@@ -109,20 +110,29 @@ func TestWartungKorrekturNorderney(t *testing.T) {
 	wartungSeen, wartungCache = false, map[string]Wartung{}
 	wartungMu.Unlock()
 	refreshWartung(context.Background(), rm)
-	if w := wartungSnapshot()["S11"]; w.Datum != "2026-10-17" {
+	if w := wartungSnapshot()["S11"]; w.Datum != "2026-10-15" {
 		t.Fatalf("Anzeige S11: %+v", w)
 	}
 	var m map[string]Wartung
 	b, _ = os.ReadFile(filepath.Join(cloud, ".cobis", "wartung.json"))
 	json.Unmarshal(b, &m)
-	if m["S11"].Datum != "2026-10-17" || m["S12"].Datum != "2026-12-01" || m["S4"].Datum != "2026-11-26" {
+	if m["S11"].Datum != "2026-10-15" || m["S12"].Datum != "2026-12-01" || m["S4"].Datum != "2026-11-26" {
 		t.Fatalf("Cloud: %+v", m)
 	}
 	// Saaremaa auf den Aufbau, vorläufige Nachträge nur für Stationen ohne Eintrag (S12 hat einen)
+	if m["S14"].Datum != "2026-10-20" || m["S14"].Vorlaeufig {
+		t.Fatalf("Nigehörn: %+v", m["S14"])
+	}
 	if m["S9"].Datum != "2026-12-01" || m["S9"].Vorlaeufig {
 		t.Fatalf("Borkum: %+v", m["S9"])
 	}
-	if m["S20"].Datum != "2026-10-15" || m["S12"].Vorlaeufig || !m["S21"].Vorlaeufig || m["S21"].Datum != "2026-10-04" || !m["S14"].Vorlaeufig || m["S16"].Datum != "2026-11-22" || !m["S16"].Vorlaeufig || m["S32"].Datum != "2026-06-03" || m["S13"].Datum != "2026-10-01" || !m["S32"].Vorlaeufig || !m["S13"].Vorlaeufig || m["S13"].Von != wartungNachtragVon["S13"] || m["S18"].Datum != "2026-04-19" || m["S19"].Datum != "2026-04-10" || !m["S18"].Vorlaeufig || !m["S19"].Vorlaeufig || m["S18"].Von != wartungNachtragVon["S18"] {
+	// neue Tabellenwerte 15.12.: ersetzen vorläufige Tage (auch Aufnahmestart-Nachträge), bestätigte werden fest
+	for st, d := range map[string]string{"S15": "2026-09-03", "S17": "2026-09-28", "S18": "2026-09-06", "S19": "2026-09-10", "S21": "2026-10-04"} {
+		if m[st].Datum != d || m[st].Vorlaeufig {
+			t.Fatalf("%s: %+v", st, m[st])
+		}
+	}
+	if m["S20"].Datum != "2026-10-19" || m["S12"].Vorlaeufig || m["S16"].Datum != "2026-11-22" || m["S16"].Vorlaeufig || m["S32"].Datum != "2026-06-03" || m["S13"].Datum != "2026-10-01" || !m["S32"].Vorlaeufig || !m["S13"].Vorlaeufig || m["S13"].Von != wartungNachtragVon["S13"] {
 		t.Fatalf("Nachtrag: %+v", m)
 	}
 	// zweites Lesen schreibt nichts mehr
@@ -132,14 +142,33 @@ func TestWartungKorrekturNorderney(t *testing.T) {
 		t.Fatal("ohne Änderung neu geschrieben")
 	}
 	// vorläufigen Tag einmal ersetzen, danach festgesetzt
-	if err := setWartung("S21", "2026-10-05"); err != nil {
+	if err := setWartung("S13", "2026-10-05"); err != nil {
 		t.Fatal(err)
 	}
-	if err := setWartung("S21", "2026-10-06"); err == nil {
+	if err := setWartung("S13", "2026-10-06"); err == nil {
 		t.Fatal("ersetzter Tag nicht festgesetzt")
 	}
-	if w := wartungSnapshot()["S21"]; w.Datum != "2026-10-05" || w.Vorlaeufig {
-		t.Fatalf("S21: %+v", w)
+	if w := wartungSnapshot()["S13"]; w.Datum != "2026-10-05" || w.Vorlaeufig {
+		t.Fatalf("S13: %+v", w)
+	}
+	// eine schon angewandte Korrektur wird nicht erneut geschrieben (gleicher Tag, S12/S21)
+	if applyWartungKorrektur(m) {
+		t.Fatal("Korrektur erneut angewandt")
+	}
+	// Norderney: Stand von 0.9.16–0.9.20 (17.10.) wird auf den Tabellenwert 15.10. gesetzt
+	m["S11"] = Wartung{Datum: "2026-10-17", Von: "Korrektur Jonas 13.12.2026 (Wartung Norderney am 17.10.)", Zeit: "2026-12-13T12:00:00+01:00"}
+	if !applyWartungKorrektur(m) || m["S11"].Datum != "2026-10-15" || strings.HasPrefix(m["S11"].Von, "Tabelle") {
+		t.Fatalf("Norderney: %+v", m["S11"])
+	}
+	// Saaremaa: Stand von 0.9.17–0.9.20 (Aufbau 15.10.) wird auf 19.10. gesetzt
+	m["S20"] = Wartung{Datum: "2026-10-15", Von: "Aufbau (Aufnahmestart laut Tabelle; seitdem nicht gewartet, Jonas 13.12.2026)", Zeit: "2026-12-13T12:00:00+01:00"}
+	if !applyWartungKorrektur(m) || m["S20"].Datum != "2026-10-19" || m["S20"].Vorlaeufig {
+		t.Fatalf("Saaremaa: %+v", m["S20"])
+	}
+	// Handeintrag mit demselben Tag wie „alt“ (nicht vorläufig, nicht aus der Tabelle) bleibt
+	m["S18"] = Wartung{Datum: "2026-04-19", Von: "RALPH-PC", Zeit: "2026-12-14T10:00:00+01:00"}
+	if applyWartungKorrektur(m) || m["S18"].Von != "RALPH-PC" {
+		t.Fatal("Handeintrag S18 korrigiert")
 	}
 	// ein später von Hand eingetragener Tag wird nicht angefasst
 	m["S11"] = Wartung{Datum: "2026-10-15", Von: "RALPH-PC", Zeit: "2026-12-14T10:00:00+01:00"}
@@ -147,7 +176,7 @@ func TestWartungKorrekturNorderney(t *testing.T) {
 		t.Fatal("Handeintrag korrigiert")
 	}
 	// neue Übernahme enthält gleich den berichtigten Tag
-	if wartungSeed()["S11"].Datum != "2026-10-17" {
+	if wartungSeed()["S11"].Datum != "2026-10-15" {
 		t.Fatal("Seed nicht berichtigt")
 	}
 }
