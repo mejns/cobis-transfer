@@ -164,6 +164,7 @@
       <div><span class="sw" style="background:#bfe0d3"></span><span class="k" id="lgA"></span> <span id="lnA"></span></div>
       <div id="lnBwrap"><span class="sw" style="background:var(--accent)"></span><span class="k" data-en="Upload">Hochladen</span> <span id="lnB"></span></div>
     </div>
+    <div class="error hidden" id="runWarn" style="margin:8px 0"></div>
     <div class="muted" id="runMsg"></div>
     <div class="muted" id="slowHint" style="margin-top:4px"></div>
     <div class="stats">
@@ -475,6 +476,7 @@ function render(){
     $("sRep").textContent = j.repaired; $("sBad").textContent = j.unusable + (j.errors? " (+"+j.errors+T(" Fehler)", " errors)"):"");
     $("repHint").classList.toggle("hidden", !(j.repaired > 0));
     $("repHint").textContent = j.repaired > 0 ? T("Reparierte Dateien sind vollständig nutzbar – du musst nichts tun. Eine reparierte Datei je Karte ist normal (letzte Aufnahme beim Kartenwechsel).", "Repaired files are fully usable – nothing to do. One repaired file per card is normal (last recording when the card was swapped).") : "";
+    $("runWarn").classList.toggle("hidden", !j.warnung); $("runWarn").textContent = j.warnung || "";
     $("sFirst").textContent = j.first_file_date||"–"; $("sLast").textContent = j.last_file_date||"–";
     $("cur").textContent = (j.current&&j.current.length) ? T("Gerade: ", "Now: ")+j.current.join(", ") : "";
     const notes = j.notes||[];

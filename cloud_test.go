@@ -20,7 +20,7 @@ func TestCloudRoundtrip(t *testing.T) {
 	cloud := filepath.Join(tmp, "cloud")
 	os.MkdirAll(filepath.Join(cloud, "S10"), 0o755)
 	u := "file://" + filepath.ToSlash(cloud)
-	roundtrip(t, tmp, cloud, Access{URL: u, Base: "S10"}, Access{URL: u})
+	roundtrip(t, tmp, cloud, Access{URL: u, Base: "S10"}, Access{URL: u}, false)
 }
 
 func TestCloudRoundtripDav(t *testing.T) {
@@ -30,10 +30,20 @@ func TestCloudRoundtripDav(t *testing.T) {
 	h := &webdav.Handler{FileSystem: webdav.Dir(cloud), LockSystem: webdav.NewMemLS()}
 	srv := httptest.NewServer(h)
 	defer srv.Close()
-	roundtrip(t, tmp, cloud, Access{URL: srv.URL, Base: "S10"}, Access{URL: srv.URL})
+	roundtrip(t, tmp, cloud, Access{URL: srv.URL, Base: "S10"}, Access{URL: srv.URL}, false)
 }
 
-func roundtrip(t *testing.T, tmp, cloud string, sender, recvA Access) {
+// FAT32 (ab 0.9.22): Dateien liegen beim Helfer in Tagesordnern, in der Cloud und bei Ralph
+// aber unter dem gewohnten Pfad.
+func TestCloudRoundtripFatLokal(t *testing.T) {
+	tmp := t.TempDir()
+	cloud := filepath.Join(tmp, "cloud")
+	os.MkdirAll(filepath.Join(cloud, "S10"), 0o755)
+	u := "file://" + filepath.ToSlash(cloud)
+	roundtrip(t, tmp, cloud, Access{URL: u, Base: "S10"}, Access{URL: u}, true)
+}
+
+func roundtrip(t *testing.T, tmp, cloud string, sender, recvA Access, lokal bool) {
 	appDir = filepath.Join(tmp, "app")
 	os.MkdirAll(appDir, 0o755)
 	initLoggerForTest()
@@ -47,9 +57,15 @@ func roundtrip(t *testing.T, tmp, cloud string, sender, recvA Access) {
 	names := []string{"SMMK10-S10_20261113_001500.flac", "SMMK10-S10_20261114_001500.flac"}
 	for i, n := range names {
 		data := []byte("flacdata" + n)
-		os.WriteFile(filepath.Join(sess, "audio", n), data, 0o644)
+		e := FileEntry{Rel: "Data/" + n, Status: "ok", Flac: n, Bytes: int64(len(data))}
+		if lokal {
+			e.Lokal = fatLocalRel(n, true)
+		}
+		os.MkdirAll(filepath.Dir(filepath.Join(sess, "audio", filepath.FromSlash(e.localRel()))), 0o755)
+		os.WriteFile(filepath.Join(sess, "audio", filepath.FromSlash(e.localRel())), data, 0o644)
 		h := sha256.Sum256(data)
-		b, _ := json.Marshal(FileEntry{Rel: "Data/" + n, Status: "ok", Flac: n, Bytes: int64(len(data)), SHA256: hex.EncodeToString(h[:])})
+		e.SHA256 = hex.EncodeToString(h[:])
+		b, _ := json.Marshal(e)
 		st.Write(append(b, '\n'))
 		_ = i
 	}
@@ -64,6 +80,11 @@ func roundtrip(t *testing.T, tmp, cloud string, sender, recvA Access) {
 	}
 	if _, err := os.Stat(filepath.Join(cloud, "S10", filepath.Base(sess), "audio", names[0])); err != nil {
 		t.Fatal("nicht hochgeladen:", err)
+	}
+	if lokal {
+		if _, err := os.Stat(filepath.Join(cloud, "S10", filepath.Base(sess), "audio", "_2026-11-13")); !os.IsNotExist(err) {
+			t.Fatal("Tagesordner darf nicht in die Cloud")
+		}
 	}
 	if up := loadUploaded(sess); len(up) != 4 || !up[kennungFile] {
 		t.Fatalf("Ledger: %v", up)

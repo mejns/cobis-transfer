@@ -1,5 +1,8 @@
-# Mac-Prüfung ohne Veröffentlichung (ab 0.9.19): läuft bei jedem Hochladen auf main (auch
-# „Nur hochladen und prüfen“ in Veroeffentlichen.cmd) und von Hand (Actions → Run workflow).
+# Mac-Prüfung ohne Veröffentlichung (ab 0.9.19): läuft beim Hochladen auf main nur, wenn sich
+# Mac-relevante Dateien geändert haben (ab 0.9.22, Jonas 16.12.2026), und jederzeit von Hand
+# (Actions → Mac-Prüfung → Run workflow). Geprüft werden hier Paketbau und Signatur; ob der übrige
+# Code für den Mac übersetzt, prüft Claude vorher mit GOOS=darwin go vet, und der Release-Workflow
+# prüft beim Veröffentlichen ohnehin alles.
 # Baut die Mac-Programmdatei (Apple-Chip) wie das Release, signiert das Paket wie
 # Programmdatei_erstellen und prüft es mit Apples codesign. Erst wenn das grün ist, die
 # Version veröffentlichen – der Release-Workflow prüft dasselbe noch einmal.
@@ -9,6 +12,20 @@ name: Mac-Prüfung
 on:
   push:
     branches: [main]
+    paths:
+      - 'macsign*.go'
+      - 'package_os*.go'
+      - 'preset*.go'
+      - '*_darwin.go'
+      - '*_unix.go'
+      - 'liesmich.go'
+      - 'update.go'
+      - 'icon.go'
+      - 'go.mod'
+      - 'go.sum'
+      - 'Programmdatei_erstellen.ps1'
+      - '.github/workflows/mac-pruefen.yml'
+      - '.github/workflows/release.yml'
   workflow_dispatch:
 
 permissions:

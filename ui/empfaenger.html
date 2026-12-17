@@ -49,7 +49,7 @@
   #wartSum { margin:-4px 0 12px; border-radius:8px; padding:8px 12px; font-size:14px; background:#fbecd2; color:#8a5200; }
   .sess2 { border-top:1px solid #eef2f0; margin-top:8px; padding-top:8px; cursor:pointer; }
   .sess2:first-of-type { border-top:0; margin-top:0; padding-top:0; }
-  .sby { display:grid; grid-template-columns:repeat(auto-fill,minmax(210px,1fr)); gap:8px; margin-bottom:14px; }
+  .sby { display:grid; grid-template-columns:repeat(auto-fill,minmax(210px,1fr)); gap:8px; margin-bottom:14px; align-items:start; }
   .sby .tile { padding:8px 12px; background:#fafcfb; } .sby .th { font-size:13px; }
   .gd { margin-top:6px; font-size:12.5px; } .gd summary { cursor:pointer; color:var(--muted); }
   .gd.dn { font-size:inherit; margin-top:10px; } .gd.dn summary { font-size:12.5px; }
@@ -85,8 +85,8 @@
   .disks { display:flex; gap:18px; flex-wrap:wrap; font-size:13px; }
   .dot { display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:5px; }
   .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(380px,1fr)); gap:12px; align-items:start; margin-bottom:16px; }
-  .mini { display:grid; grid-template-columns:repeat(auto-fill,minmax(200px,1fr)); gap:8px; }
-  .mini div { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:7px 10px; font-size:13px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .mini { display:grid; grid-template-columns:repeat(auto-fill,minmax(200px,1fr)); gap:8px; align-items:start; }
+  .mini > div { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:7px 10px; font-size:13px; color:var(--muted); overflow-wrap:anywhere; }   /* umbrechen statt abschneiden (0.9.22) */
   .mini .code { font-size:11px; color:#fff; background:#7fa99c; padding:1px 6px; border-radius:5px; margin-right:6px; }
   .sec { font-size:13px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; margin:6px 0 8px; }
   .st { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px 14px; }
@@ -458,6 +458,23 @@ function perfShort(s){
   if (L.engpass && s.phase_helfer==="convert") k.push("bremst: " + (L.engpass==="hochladen" ? "Hochladen" : "Umwandeln"));
   return k;
 }
+// Kacheln einer Gruppe gleich groß (0.9.22): alle bekommen die Höhe der höchsten zugeklappten
+// Kachel; eine aufgeklappte wächst nur für sich.
+let eqRaf = 0;
+function equalizeTiles(){
+  const y = scrollY;   // beim Messen wird die Seite kurz niedriger – Scroll-Position nicht verlieren
+  ["stations", "standby", "nodata"].forEach(id => {
+    const tiles = [...(($(id)||{}).children||[])];
+    tiles.forEach(t => t.style.minHeight = "");
+    const closed = tiles.filter(t => !t.querySelector("details[open]"));
+    const h = Math.max(0, ...closed.map(t => t.getBoundingClientRect().height));
+    if (h > 0) tiles.forEach(t => t.style.minHeight = h + "px");
+  });
+  if (scrollY !== y) scrollTo(scrollX, y);
+}
+let eqTimer = 0;
+document.addEventListener("toggle", e => { if (e.target.closest && e.target.closest("#stations,#standby,#nodata")) equalizeTiles(); }, true);   // Auf-/Zuklappen sofort
+window.addEventListener("resize", () => { clearTimeout(eqTimer); eqTimer = setTimeout(equalizeTiles, 150); });
 function more(g, keys, text){   // Schlagwortzeile, aufklappbar zur Erklärung
   if (!text) return keys ? `<div class="ft">${keys}</div>` : "";
   return `<details class="gd more" data-g="${esc(g)}"><summary class="ft">${keys}</summary><div class="ft">${text}</div></details>`;
@@ -706,6 +723,7 @@ function renderTiles(sessions, evs){
   $("stations").querySelectorAll(".gr").forEach(el => el.onclick = (ev) => { ev.stopPropagation(); el.dataset.p && openFolder(el.dataset.p); });
   renderWartSum(byStation);
   const known = new Set(Object.keys(byStation));
+  cancelAnimationFrame(eqRaf); eqRaf = requestAnimationFrame(equalizeTiles);   // nur einmal je Frame (Hintergrund-Tab staut sonst)
   $("nodata").innerHTML = STATIONS.filter(([c]) => !known.has(c) && c!=="TEST").map(([c,n]) => { const w = wartungInfo(c, []);
     const sd = d => d.toLocaleDateString("de-DE", {day:"2-digit", month:"2-digit", year:"2-digit"});
     const ed = wEd(c), stt = stStatus(c, {});

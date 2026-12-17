@@ -31,6 +31,17 @@ type FileEntry struct {
 	SHA256  string   `json:"sha256,omitempty"`
 	Repairs []string `json:"reparaturen,omitempty"`
 	Error   string   `json:"fehler,omitempty"`
+	// Lokal: Ablage auf der Sicherungsplatte relativ zu audio/, falls sie vom Namen in der Cloud
+	// (Flac) abweicht – auf FAT32-Platten in Tagesordnern (ab 0.9.22). Leer = wie Flac.
+	Lokal string `json:"lokal,omitempty"`
+}
+
+// localRel: Pfad der FLAC-Datei auf der Sicherungsplatte, relativ zu audio/ (mit /).
+func (e FileEntry) localRel() string {
+	if e.Lokal != "" && filepath.IsLocal(filepath.FromSlash(e.Lokal)) { // nie aus dem Sitzungsordner heraus
+		return e.Lokal
+	}
+	return e.Flac
 }
 
 type srcFile struct {
@@ -61,6 +72,7 @@ type JobStatus struct {
 	FirstFile  string   `json:"first_file_date"`
 	LastFile   string   `json:"last_file_date"`
 	Notes      []string `json:"notes"`
+	Warnung    string   `json:"warnung,omitempty"` // z. B. FAT32-Ordnergrenze (ab 0.9.22)
 	Transfer   bool     `json:"transfer"`
 	TrFiles    int      `json:"transfer_files"`
 	TrBytes    int64    `json:"transfer_bytes"`
@@ -253,6 +265,13 @@ func (j *Job) writeStatusFile() {
 	meld := ""
 	if s.Phase == "error" || s.Phase == "stopped" || (s.Phase == "done" && s.Errors > 0) {
 		meld = s.Message
+	}
+	if s.Warnung != "" { // FAT32-Grenze: Beobachter sieht sie mit Laufwerk und Anzahl
+		if meld == "" {
+			meld = s.Warnung
+		} else {
+			meld += " – " + s.Warnung
+		}
 	}
 	writeJSON(filepath.Join(s.SessionDir, "status.json"), statusFile{
 		statusMeta: m, Version: appVersion, Phase: s.Phase, Updated: time.Now().Format(time.RFC3339),
@@ -608,6 +627,19 @@ func (j *Job) run(ctx context.Context, src string, cfg Config) error {
 			todo = append(todo, w)
 		}
 	}
+	// FAT32: neue Dateien lokal in Tagesordnern ablegen (Cloud und Ralph sehen den gewohnten Pfad)
+	fsName := fsTypeFn(audioDir)
+	fat := isFAT(fsName)
+	if fat {
+		logf("FAT32: neue FLAC-Dateien kommen lokal in Tagesordner")
+	} else if fsName == "" {
+		logf("Dateisystem der Sicherungsplatte unbekannt – Ablage wie gewohnt")
+	}
+	if n := fatOverflow(audioDir, todo, convWorkers(), fat); n > 0 {
+		w := fatWarning(cfg.TargetDir, n)
+		j.set(func(s *JobStatus) { s.Warnung = w })
+		logf("FAT32: %d Dateien passen nicht in den Zielordner", n)
+	}
 	var remaining int64 = total - doneBytes
 	need := uint64(float64(remaining)*0.8) + (1 << 30)
 	if !cfg.Cloud.Empty() {
@@ -736,7 +768,7 @@ func (j *Job) run(ctx context.Context, src string, cfg Config) error {
 		go func() {
 			defer wg.Done()
 			for f := range jobs {
-				e := j.processFile(f, audioDir, sessionDir, refFmt)
+				e := j.processFile(f, audioDir, sessionDir, refFmt, fat)
 				record(e)
 			}
 		}()
@@ -803,6 +835,13 @@ loop:
 			s.Message = fmt.Sprintf(tr("Fertig – aber %d Datei(en) konnten nicht umgewandelt werden (siehe Hinweise). Bitte die Karte noch nicht formatieren: Karte noch einmal wählen und starten, dann werden diese Dateien erneut versucht. Klappt es wieder nicht, CoBiS Bescheid geben.",
 				"Done – but %d file(s) could not be converted (see notes). Please do not format the card yet: select the card again and start, these files will be retried. If it fails again, let CoBiS know."), s.Errors)
 		}
+		if s.Errors > 0 && s.Warnung != "" { // FAT32: erneut starten hilft erst nach dem Umstellen der Platte
+			s.Message = fmt.Sprintf(tr("Fertig – aber %d Datei(en) konnten nicht umgewandelt werden, vermutlich weil die Sicherungsplatte FAT32 ist (siehe roter Hinweis). Bitte die Karte noch nicht formatieren und CoBiS Bescheid geben.",
+				"Done – but %d file(s) could not be converted, probably because the backup drive is FAT32 (see red note). Please do not format the card yet and let CoBiS know."), s.Errors)
+		}
+		if s.Errors == 0 {
+			s.Warnung = "" // hat doch alles gepasst (z. B. Platz durch gelöschte, gesicherte Dateien)
+		}
 	})
 	return nil
 }
@@ -814,11 +853,11 @@ func entryStillValid(e FileEntry, audioDir string) bool {
 	if e.Status == "fehler" {
 		return false // beim nächsten Lauf erneut versuchen
 	}
-	st, err := os.Stat(filepath.Join(audioDir, filepath.FromSlash(e.Flac)))
+	st, err := os.Stat(filepath.Join(audioDir, filepath.FromSlash(e.localRel())))
 	return err == nil && st.Size() == e.Bytes
 }
 
-func (j *Job) processFile(f srcFile, audioDir, sessionDir string, refFmt *WavFormat) FileEntry {
+func (j *Job) processFile(f srcFile, audioDir, sessionDir string, refFmt *WavFormat, fat bool) FileEntry {
 	name := filepath.Base(f.Rel)
 	j.mu.Lock()
 	j.current[name] = true
@@ -851,7 +890,9 @@ func (j *Job) processFile(f srcFile, audioDir, sessionDir string, refFmt *WavFor
 
 	// Sonderfall: bereits konvertierte FLAC-Dateien → prüfen und unverändert übernehmen.
 	if strings.EqualFold(filepath.Ext(f.Rel), ".flac") {
-		dst := filepath.Join(audioDir, filepath.FromSlash(f.Rel))
+		cloudRel := stripFatDay(f.Rel) // Quelle ist eine frühere FAT-Sitzung: Tagesordner nicht in die Cloud
+		loc := fatLocalRel(cloudRel, fat)
+		dst := filepath.Join(audioDir, filepath.FromSlash(loc))
 		os.MkdirAll(filepath.Dir(dst), 0o755)
 		if err := VerifyFlac(f.Abs, func(n int64) {
 			j.mu.Lock()
@@ -878,7 +919,10 @@ func (j *Job) processFile(f srcFile, audioDir, sessionDir string, refFmt *WavFor
 			e.Status, e.Error = "fehler", err.Error()
 			return finish(e)
 		}
-		e.Status, e.Flac, e.Bytes, e.SHA256 = "ok", f.Rel, size, sum
+		e.Status, e.Flac, e.Bytes, e.SHA256 = "ok", cloudRel, size, sum
+		if loc != cloudRel {
+			e.Lokal = loc
+		}
 		return finish(e)
 	}
 
@@ -914,8 +958,9 @@ func (j *Job) processFile(f srcFile, audioDir, sessionDir string, refFmt *WavFor
 		return finish(e)
 	}
 
-	rel := strings.TrimSuffix(f.Rel, filepath.Ext(f.Rel)) + ".flac"
-	dst := filepath.Join(audioDir, filepath.FromSlash(rel))
+	rel := stripFatDay(strings.TrimSuffix(f.Rel, filepath.Ext(f.Rel)) + ".flac")
+	loc := fatLocalRel(rel, fat)
+	dst := filepath.Join(audioDir, filepath.FromSlash(loc))
 	os.MkdirAll(filepath.Dir(dst), 0o755)
 	tmp := dst + ".part"
 	res, err := EncodeFlac(f.Abs, wi, tmp, name, func(n int64) {
@@ -935,6 +980,9 @@ func (j *Job) processFile(f srcFile, audioDir, sessionDir string, refFmt *WavFor
 		return finish(e)
 	}
 	e.Flac, e.Bytes, e.SHA256 = rel, res.Bytes, res.SHA256
+	if loc != rel {
+		e.Lokal = loc
+	}
 	e.Status = "ok"
 	if len(wi.Repairs) > 0 {
 		e.Status = "repariert"

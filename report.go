@@ -67,6 +67,7 @@ func writeReport(dir string, cfg Config, wavs []srcFile, st map[string]FileEntry
 		if !ok {
 			e = FileEntry{Rel: w.Rel, Status: "fehler", Error: "nicht verarbeitet", WavSize: w.Size}
 		}
+		e.Lokal = "" // Ablage auf der Helfer-Platte ist für Ralph ohne Belang
 		entries = append(entries, e)
 		r.WavBytes += e.WavSize
 		r.FlacBytes += e.Bytes

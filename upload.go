@@ -140,8 +140,9 @@ func (j *Job) upload(ctx context.Context, sessionDir string, final bool) error {
 	st := loadState(filepath.Join(sessionDir, "state.jsonl"))
 	done := loadUploaded(sessionDir)
 	type item struct {
-		rel   string // relativ zum Sitzungsordner, mit /
+		rel   string // relativ zum Sitzungsordner, mit / (= Pfad in der Cloud)
 		bytes int64
+		local string // Datei auf der Platte (ab 0.9.22 bei FAT32 in Tagesordnern)
 	}
 	var todo []item
 	total, files := 0, 0
@@ -158,7 +159,7 @@ func (j *Job) upload(ctx context.Context, sessionDir string, final bool) error {
 			doneB += e.Bytes
 			continue
 		}
-		todo = append(todo, item{rel, e.Bytes})
+		todo = append(todo, item{rel, e.Bytes, filepath.Join(sessionDir, "audio", filepath.FromSlash(e.localRel()))})
 	}
 	j.mu.Lock()
 	j.upAudio = doneB // laut Upload-Protokoll schon oben
@@ -173,7 +174,7 @@ func (j *Job) upload(ctx context.Context, sessionDir string, final bool) error {
 			r, _ := filepath.Rel(sessionDir, p)
 			r = filepath.ToSlash(r)
 			if !done[r] {
-				todo = append(todo, item{r, fi.Size()})
+				todo = append(todo, item{r, fi.Size(), p})
 			}
 			return nil
 		})
@@ -212,7 +213,7 @@ func (j *Job) upload(ctx context.Context, sessionDir string, final bool) error {
 					}
 					j.upBegin()
 					var sent int64
-					err = rm.Put(ctx, path.Join(name, it.rel), filepath.Join(sessionDir, filepath.FromSlash(it.rel)), func(n int64) {
+					err = rm.Put(ctx, path.Join(name, it.rel), it.local, func(n int64) {
 						j.mu.Lock()
 						sent += n
 						if j.trStart.IsZero() {

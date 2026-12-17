@@ -205,18 +205,20 @@ func makeRoom(ctx context.Context, targetDir string, want uint64, curDir string)
 		gone := loadFreed(s.Dir)
 		var cand []string
 		size := map[string]int64{}
+		local := map[string]string{} // Flac → Datei auf der Platte
 		notUp := 0
 		for _, e := range loadState(filepath.Join(s.Dir, "state.jsonl")) {
 			if e.Flac == "" {
 				continue
 			}
-			p := filepath.Join(s.Dir, "audio", filepath.FromSlash(e.Flac))
+			p := filepath.Join(s.Dir, "audio", filepath.FromSlash(e.localRel()))
 			if fi, err := os.Stat(p); err != nil || fi.Size() != e.Bytes {
 				continue // nicht (mehr) da
 			}
 			if up["audio/"+e.Flac] {
 				cand = append(cand, e.Flac)
 				size[e.Flac] = e.Bytes
+				local[e.Flac] = p
 			} else {
 				notUp++ // wird noch hochgeladen → kann später frei werden
 			}
@@ -269,7 +271,7 @@ func makeRoom(ctx context.Context, targetDir string, want uint64, curDir string)
 				f.Sync()
 				gone["audio/"+fl] = true
 			}
-			if os.Remove(filepath.Join(s.Dir, "audio", filepath.FromSlash(fl))) == nil {
+			if os.Remove(local[fl]) == nil {
 				freed += size[fl]
 				pending--
 			}
