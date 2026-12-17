@@ -233,7 +233,7 @@ func (r *Receiver) sampleCheck(l *archLine, n int) {
 	}
 	var all []item
 	for _, k := range diskLedgerKeys(l.path) {
-		for f, e := range l.ledger(k) {
+		for f, e := range l.own(k) { // nur eigene Einträge – Geerbtes liegt nicht auf dieser Platte
 			if e.rel != "" {
 				all = append(all, item{k, f, e})
 			}

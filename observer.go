@@ -205,6 +205,20 @@ func (r *Receiver) observeOnce() {
 			info.Error = "Meldung von Ralphs Empfänger unlesbar"
 		}
 	}
+	// Einzelner Aussetzer (Ralph schreibt gerade): letzten guten Stand stehen lassen statt alle
+	// Stationen eine Minute lang als „nicht angekommen“ zu zeigen; erst nach 3 Runden leeren
+	if info.Error != "" {
+		r.mu.Lock()
+		had := r.ralph != nil && r.ralph.Error == ""
+		r.mu.Unlock()
+		if had && obsBad < 3 {
+			obsBad++
+			r.setInbox("ok")
+			return
+		}
+	} else {
+		obsBad = 0
+	}
 	r.setInbox("ok")
 
 	// 2. Verlauf (Ralphs Datei ist die Quelle; lokale Kopie bleibt stehen)
@@ -307,6 +321,8 @@ func (r *Receiver) observeOnce() {
 	r.ralph = &ri
 	r.mu.Unlock()
 }
+
+var obsBad int // Runden in Folge ohne lesbaren Stand von Ralph (nur der Beobachter-Durchlauf schreibt)
 
 func lastEvents(ev []RecvEvent, n int) []RecvEvent {
 	if len(ev) > n {

@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -108,7 +109,9 @@ func openRemote(a Access) (Remote, error) {
 		return d, nil
 	}
 	d := &davRemote{base: pu, user: a.User, pass: a.Pass, made: map[string]bool{},
-		hc: &http.Client{Timeout: 0, Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, ResponseHeaderTimeout: 2 * time.Minute, IdleConnTimeout: 90 * time.Second, MaxIdleConnsPerHost: 4, MaxConnsPerHost: 4}}}
+		hc: &http.Client{Timeout: 0, Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, ForceAttemptHTTP2: true,
+			DialContext: (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext, TLSHandshakeTimeout: 30 * time.Second,
+			ResponseHeaderTimeout: 2 * time.Minute, IdleConnTimeout: 90 * time.Second, MaxIdleConnsPerHost: 4, MaxConnsPerHost: 4}}}
 	remotes[key] = d
 	return d, nil
 }
@@ -291,6 +294,17 @@ func (d *davRemote) MkdirAll(ctx context.Context, rel string) error {
 	return nil
 }
 
+// forgetDirs: Merker „Ordner schon angelegt“ für rel und alle Elternordner verwerfen.
+func (d *davRemote) forgetDirs(rel string) {
+	rel = strings.Trim(rel, "/")
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for rel != "" && rel != "." {
+		delete(d.made, rel)
+		rel = path.Dir(rel)
+	}
+}
+
 type progressReader struct {
 	r  io.Reader
 	fn func(int64)
@@ -313,6 +327,9 @@ func (d *davRemote) putReader(ctx context.Context, rel string, body io.Reader, s
 		return err
 	}
 	drain(resp)
+	if resp.StatusCode == 404 || resp.StatusCode == 409 { // Ordner inzwischen weg: beim nächsten Versuch neu anlegen
+		d.forgetDirs(path.Dir(filepath.ToSlash(rel)))
+	}
 	if resp.StatusCode != 201 && resp.StatusCode != 204 && resp.StatusCode != 200 {
 		return fmt.Errorf(tr("Hochladen von %s fehlgeschlagen (HTTP %d)", "upload of %s failed (HTTP %d)"), path.Base(rel), resp.StatusCode)
 	}
@@ -343,8 +360,14 @@ func (d *davRemote) Put(ctx context.Context, rel, local string, progress func(in
 		}
 		return err
 	}
+	uncount := func() { // Datei gilt erst nach dem Umbenennen als übertragen
+		if progress != nil && sent > 0 {
+			progress(-sent)
+		}
+	}
 	resp, err := d.do(ctx, "MOVE", d.url(part, false), nil, -1, map[string]string{"Destination": d.url(rel, false), "Overwrite": "T"})
 	if err != nil {
+		uncount()
 		return err
 	}
 	drain(resp)
@@ -354,11 +377,13 @@ func (d *davRemote) Put(ctx context.Context, rel, local string, progress func(in
 	if resp.StatusCode == 405 || resp.StatusCode == 501 { // Server kann nicht umbenennen
 		f.Seek(0, io.SeekStart)
 		if err := d.putReader(ctx, rel, f, st.Size()); err != nil {
+			uncount()
 			return err
 		}
 		d.Delete(ctx, part)
 		return nil
 	}
+	uncount()
 	return fmt.Errorf(tr("Umbenennen von %s in der Cloud fehlgeschlagen (HTTP %d)", "renaming %s in the cloud failed (HTTP %d)"), path.Base(rel), resp.StatusCode)
 }
 

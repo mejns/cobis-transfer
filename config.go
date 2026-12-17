@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
@@ -212,7 +213,12 @@ func writeJSON(p string, v any) error {
 		return err
 	}
 	tmp := p + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+	perm := os.FileMode(0o644)
+	if strings.HasPrefix(filepath.Clean(p), filepath.Clean(appDir)+string(filepath.Separator)) {
+		perm = 0o600 // Einstellungen mit Zugangsdaten: nur für den eigenen Benutzer (Mac/Linux)
+	}
+	os.Remove(tmp) // WriteFile setzt die Rechte nur beim Anlegen
+	if err := os.WriteFile(tmp, b, perm); err != nil {
 		return err
 	}
 	return os.Rename(tmp, p)
@@ -292,10 +298,51 @@ func resolveTarget(p string) string {
 			c.TargetDir = cand
 			saveConfig(c)
 			logf("Zielordner auf %s gefunden (vorher %s)", cand, p)
+			moveSessionDrive(cand)
 			return cand
 		}
 	}
 	return p
+}
+
+// moveSessionDrive: Übertragungen auf dem alten Laufwerksbuchstaben umschreiben, wenn sie dort
+// fehlen und auf dem neuen liegen (sonst „Festplatte nicht angeschlossen“, kein Fortsetzen und
+// kein Platzschaffen für diese Übertragungen; ab 0.9.23).
+func moveSessionDrive(target string) {
+	if len(target) < 3 || target[1] != ':' {
+		return
+	}
+	newVol := target[:2]
+	cfgMu.Lock()
+	defer cfgMu.Unlock()
+	m := loadSessions()
+	changed := false
+	for fp, s := range m {
+		if len(s.Dir) < 3 || s.Dir[1] != ':' || strings.EqualFold(s.Dir[:2], newVol) {
+			continue
+		}
+		if _, err := os.Stat(s.Dir); err == nil {
+			continue
+		}
+		cand := newVol + s.Dir[2:]
+		if st, err := os.Stat(cand); err == nil && st.IsDir() {
+			s.Dir = cand
+			m[fp] = s
+			changed = true
+		}
+	}
+	if changed {
+		writeJSON(filepath.Join(appDir, "sessions.json"), m)
+	}
+}
+
+// relocateSessions: Übertragungen, deren Ordner fehlt, auf dem Laufwerk des (vorhandenen)
+// Zielordners suchen – auch ohne Karte (Übersicht, „Hochladen fortsetzen“).
+func relocateSessions() {
+	t := resolveTarget(loadConfig().TargetDir) // Einstellung zeigt evtl. noch auf den alten Buchstaben
+	if st, err := os.Stat(t); err == nil && st.IsDir() {
+		moveSessionDrive(t)
+	}
 }
 
 // hideSession: Eintrag aus „Bisherige Übertragungen“ ausblenden (Daten bleiben erhalten).

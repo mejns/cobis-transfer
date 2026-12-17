@@ -318,5 +318,5 @@ func (r *Receiver) decide(id, action string, all bool) {
 	}
 	label := map[string]string{"keep2": "beide behalten (_2)", "overwrite": "überschreiben", "discard": "neue verwerfen"}[action]
 	r.event("info", fmt.Sprintf("Entscheidung für %d Datei(en): %s", len(ids), label))
-	go r.scanOnce()
+	r.requestScan()
 }

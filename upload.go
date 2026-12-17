@@ -132,7 +132,9 @@ func (j *Job) upload(ctx context.Context, sessionDir string, final bool) error {
 	// Protokoll zuerst, damit der Empfänger sofort weiß, was kommt.
 	for _, f := range []string{"state.jsonl", "status.json", "leistung.jsonl"} {
 		if err := pushSmall(ctx, rm, sessionDir, name, f); err != nil {
-			j.note("Cloud: " + err.Error())
+			if ctx.Err() == nil { // nach „Anhalten“ kein Hinweis „context canceled“
+				j.note("Cloud: " + err.Error())
+			}
 			return err
 		}
 	}
@@ -191,8 +193,9 @@ func (j *Job) upload(ctx context.Context, sessionDir string, final bool) error {
 	// Upload-Protokoll NACH ihr stehen (Voraussetzung, damit der Sender lokal löscht).
 	if !done[kennungFile] && ensureKennung(sessionDir) == nil {
 		if err := rm.Put(ctx, path.Join(name, kennungFile), filepath.Join(sessionDir, kennungFile), func(int64) {}); err == nil {
-			ledger.WriteString(kennungFile + "\n")
-			ledger.Sync()
+			if _, err := ledger.WriteString(kennungFile + "\n"); err != nil || ledger.Sync() != nil {
+				return fmt.Errorf("%s", tr("Upload-Protokoll kann nicht geschrieben werden (Festplatte voll oder getrennt?)", "upload log cannot be written (hard drive full or disconnected?)"))
+			}
 		}
 	}
 	var lmu sync.Mutex
@@ -213,6 +216,7 @@ func (j *Job) upload(ctx context.Context, sessionDir string, final bool) error {
 					}
 					j.upBegin()
 					var sent int64
+					audio := strings.HasPrefix(it.rel, "audio/") // Fortschritt nur für Aufnahmen (Gesamt zählt auch nur sie)
 					err = rm.Put(ctx, path.Join(name, it.rel), it.local, func(n int64) {
 						j.mu.Lock()
 						sent += n
@@ -220,7 +224,9 @@ func (j *Job) upload(ctx context.Context, sessionDir string, final bool) error {
 							j.trStart = time.Now()
 						}
 						j.trCopied += n
-						j.st.TrBytes += n
+						if audio {
+							j.st.TrBytes += n
+						}
 						j.mu.Unlock()
 					})
 					j.upEnd()
@@ -231,13 +237,18 @@ func (j *Job) upload(ctx context.Context, sessionDir string, final bool) error {
 						}
 						// abgebrochener Versuch: Bytes nicht als übertragen zählen (die Datei wird neu gesendet)
 						j.trCopied -= sent
-						j.st.TrBytes -= sent
+						if audio {
+							j.st.TrBytes -= sent
+						}
 						j.mu.Unlock()
 					}
-					if err == nil || ctx.Err() != nil {
+					if err == nil || ctx.Err() != nil || try == 2 {
 						break
 					}
-					time.Sleep(time.Duration(5*(try+1)) * time.Second)
+					select { // nur zwischen den Versuchen warten, „Anhalten“ sofort
+					case <-ctx.Done():
+					case <-time.After(time.Duration(5*(try+1)) * time.Second):
+					}
 				}
 				lmu.Lock()
 				if err != nil {
@@ -247,9 +258,12 @@ func (j *Job) upload(ctx context.Context, sessionDir string, final bool) error {
 							firstErr = err
 						}
 					}
+				} else if _, werr := ledger.WriteString(it.rel + "\n"); werr != nil || ledger.Sync() != nil {
+					errCount++ // nicht vermerkt: würde sonst unbemerkt in jedem Durchgang neu gesendet
+					if firstErr == nil {
+						firstErr = fmt.Errorf("%s", tr("Upload-Protokoll kann nicht geschrieben werden (Festplatte voll oder getrennt?)", "upload log cannot be written (hard drive full or disconnected?)"))
+					}
 				} else {
-					ledger.WriteString(it.rel + "\n")
-					ledger.Sync()
 					if strings.HasPrefix(it.rel, "audio/") {
 						j.mu.Lock()
 						j.st.TrFiles++

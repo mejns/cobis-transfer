@@ -300,15 +300,26 @@ func checkAndUpdate() {
 	cmd.Env = append(os.Environ(), "COBIS_UPDATED=1")
 	cmd.Stdout, cmd.Stderr, cmd.Stdin = os.Stdout, os.Stderr, os.Stdin
 	if err := cmd.Start(); err != nil {
+		// neue Datei startet nicht (z. B. vom Virenschutz blockiert): alte Version zurücklegen,
+		// sonst ginge beim nächsten Öffnen gar nichts mehr (ab 0.9.23)
+		logf("Neustart nach Update fehlgeschlagen: %v – alte Version wird zurückgelegt", err)
+		os.Remove(exe + ".bad")
+		if os.Rename(exe, exe+".bad") == nil {
+			if os.Rename(exe+".old", exe) != nil {
+				os.Rename(exe+".bad", exe) // lieber die neue als gar keine
+			} else {
+				os.Remove(exe + ".bad")
+			}
+		}
 		unlockScan()
-		setUpdStatus(tr("Neustart fehlgeschlagen – bitte Programm neu öffnen", "restart failed – please open the program again"))
+		setUpdStatus(tr("Update zurückgenommen – die neue Version ließ sich nicht starten: ", "update reverted – the new version could not be started: ") + err.Error())
 		return
 	}
 	os.Exit(0)
 }
 
 func download(url, dst, wantSHA string) error {
-	resp, err := (&http.Client{Timeout: 10 * time.Minute}).Get(url)
+	resp, err := (&http.Client{Timeout: 45 * time.Minute}).Get(url) // auch langsame Leitungen
 	if err != nil {
 		return err
 	}
@@ -322,6 +333,10 @@ func download(url, dst, wantSHA string) error {
 	}
 	h := sha256.New()
 	if _, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(resp.Body, 200<<20)); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil { // vor dem Umbenennen wirklich auf der Platte
 		f.Close()
 		return err
 	}

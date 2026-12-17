@@ -36,7 +36,7 @@ try {
   if ($main -notmatch 'const appVersion = "([0-9]+\.[0-9]+\.[0-9]+)"') { Ende 'Version in main.go nicht gefunden.' Red }
   $ver = $Matches[1]; $tag = "v$ver"
   $notesFile = Join-Path $root 'release_notes.txt'
-  $notes = if (Test-Path $notesFile) { (Get-Content $notesFile -Encoding UTF8 | Select-Object -First 1).Trim() } else { '' }
+  $notes = if (Test-Path $notesFile) { ('' + (Get-Content $notesFile -Encoding UTF8 | Select-Object -First 1)).Trim() } else { '' }
   Write-Host "CoBiS-Transfer $tag veröffentlichen" -ForegroundColor Cyan
   Write-Host "  $notes"
   if ($notes -notmatch ('^' + [regex]::Escape($ver) + ':')) { Write-Host ("  Hinweis: release_notes.txt beginnt nicht mit '{0}:'." -f $ver) -ForegroundColor Yellow }

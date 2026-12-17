@@ -72,7 +72,10 @@ func findCloudSessions(ctx context.Context, rm Remote) ([]string, error) {
 		}
 		es, err := rm.List(ctx, d.Name)
 		if err != nil {
-			continue
+			if errors.Is(err, errNotFound) {
+				continue
+			}
+			return nil, err // Stationsordner unlesbar: lieber diese Runde auslassen als Übertragungen „verschwinden“ lassen
 		}
 		if has(es, "state.jsonl") {
 			out = append(out, d.Name)
@@ -82,7 +85,11 @@ func findCloudSessions(ctx context.Context, rm Remote) ([]string, error) {
 			if !s.Dir || strings.HasPrefix(s.Name, ".") {
 				continue
 			}
-			if ss, err := rm.List(ctx, path.Join(d.Name, s.Name)); err == nil && has(ss, "state.jsonl") {
+			ss, err := rm.List(ctx, path.Join(d.Name, s.Name))
+			if err != nil && !errors.Is(err, errNotFound) {
+				return nil, err
+			}
+			if err == nil && has(ss, "state.jsonl") {
 				out = append(out, path.Join(d.Name, s.Name))
 			}
 		}
@@ -92,11 +99,22 @@ func findCloudSessions(ctx context.Context, rm Remote) ([]string, error) {
 
 // listTree: alle Dateien unterhalb rel (bis depth Ebenen), Schlüssel relativ zu rel.
 func listTree(ctx context.Context, rm Remote, rel string, depth int) map[string]RemoteEntry {
+	out, _ := listTreeErr(ctx, rm, rel, depth)
+	return out
+}
+
+// listTreeErr: wie listTree, meldet aber Lesefehler (außer „nicht vorhanden“) – dann ist die
+// Liste unvollständig und darf nicht als Stand der Cloud gelten (ab 0.9.23).
+func listTreeErr(ctx context.Context, rm Remote, rel string, depth int) (map[string]RemoteEntry, error) {
 	out := map[string]RemoteEntry{}
+	var firstErr error
 	var walk func(sub string, d int)
 	walk = func(sub string, d int) {
 		es, err := rm.List(ctx, path.Join(rel, sub))
 		if err != nil {
+			if !errors.Is(err, errNotFound) && firstErr == nil {
+				firstErr = err
+			}
 			return
 		}
 		for _, e := range es {
@@ -111,7 +129,7 @@ func listTree(ctx context.Context, rm Remote, rel string, depth int) map[string]
 		}
 	}
 	walk("", depth)
-	return out
+	return out, firstErr
 }
 
 // cloudDownload: kleine Datei in den Arbeitsordner laden.
@@ -149,18 +167,27 @@ func (r *Receiver) fetchSessions(ctx context.Context, rm Remote) ([]*cloudSessio
 	for _, rel := range rels {
 		key := path.Base(rel)
 		cs := &cloudSession{rel: rel, key: key, local: filepath.Join(tempRoot(), safeName(key)), remote: map[string]int64{}, defekt: map[string]int64{}}
-		tree := listTree(ctx, rm, rel, 4)
+		tree, err := listTreeErr(ctx, rm, rel, 4)
+		if err != nil { // unvollständige Liste: Zahlen, Quittung und Aufräumen dieser Runde wären falsch
+			return nil, err
+		}
 		for _, n := range smallFiles {
 			e, ok := tree[n]
 			if !ok {
 				continue
 			}
 			lp := filepath.Join(cs.local, n)
-			if fi, err := os.Stat(lp); err == nil && fi.Size() == e.Size && !e.MTime.After(fi.ModTime()) {
-				continue
+			if fi, err := os.Stat(lp); err == nil && fi.Size() == e.Size {
+				// Zeit der Cloud-Datei vergleichen (lokale Kopie trägt sie, ab 0.9.23) – nicht die
+				// lokale Uhr: geht sie vor, würde eine neue status.json gleicher Größe verpasst
+				if e.MTime.IsZero() || fi.ModTime().Truncate(time.Second).Equal(e.MTime.Truncate(time.Second)) {
+					continue
+				}
 			}
 			if err := cloudDownload(ctx, rm, path.Join(rel, n), lp); err != nil {
 				r.event("fehler", key+": "+n+" nicht ladbar – "+err.Error())
+			} else if !e.MTime.IsZero() {
+				os.Chtimes(lp, e.MTime, e.MTime)
 			}
 		}
 		_, cs.hasReceipt = tree["quittung.json"]

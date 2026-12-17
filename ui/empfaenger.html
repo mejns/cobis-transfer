@@ -344,8 +344,11 @@ async function ls(p){
 }
 function choose(){ $(modalFor).value = $("mPath").value; closeModal(); }
 let cHidden = false, cCount = 0;
-async function decide(id, action){ await api("/api/recv/decide", {id, action, all:false}); poll(); }
-async function decideAll(action){ await api("/api/recv/decide", {id:"", action, all:true}); poll(); }
+async function decide(id, action){ try { await api("/api/recv/decide", {id, action, all:false}); } catch(e){ alert(e.message); } poll(); }
+async function decideAll(action){
+  const txt = {keep2:"bei allen %n Konflikten beide Dateien behalten (neue als _2)", overwrite:"bei allen %n Konflikten die vorhandene Datei überschreiben", discard:"bei allen %n Konflikten die NEUE Datei verwerfen – sie wird danach in der Cloud gelöscht und ist nicht zurückholbar"}[action] || action;
+  if (!confirm("Wirklich " + txt.replace("%n", cCount) + "?")) return;   // ab 0.9.23: nicht mit einem Klick für alle
+  try { await api("/api/recv/decide", {id:"", action, all:true}); } catch(e){ alert(e.message); } poll(); }
 function renderConflicts(list){
   if (list.length !== cCount) { cHidden = false; cCount = list.length; }
   $("cmodal").classList.toggle("hidden", !list.length || cHidden);
@@ -357,7 +360,7 @@ function renderConflicts(list){
       <button data-id="${esc(c.id)}" data-a="discard">Neue verwerfen</button></span></div>`).join("");
   $("clist").querySelectorAll("button[data-a]").forEach(b => b.onclick = () => decide(b.dataset.id, b.dataset.a));
 }
-function openFolder(p){ api("/api/recv/openfolder",{Path:p}); }
+function openFolder(p){ api("/api/recv/openfolder",{Path:p}).catch(e => alert(e.message)); }
 
 const SNAME = Object.fromEntries(STATIONS);
 // Stationen ohne laufenden Betrieb (13.12.2026, mit Jonas). Gilt nur, solange von der Station keine
@@ -394,7 +397,7 @@ const dmhm = iso => { const d = new Date(iso); return isNaN(d) ? "" : d.toLocale
 const nf = n => (n||0).toLocaleString("de-DE");
 function evIso(e){ if (e.ts) return e.ts; const m = /^(\d\d)\.(\d\d)\.(\d\d) (\d\d):(\d\d)/.exec(e.zeit||""); return m ? `20${m[3]}-${m[2]}-${m[1]}T${m[4]}:${m[5]}:00` : ""; }
 function evKey(e){ return e.key || ((/\(([^()]+)\)\s*$/.exec(e.text||"")||[])[1]) || ""; }
-function evStation(e){ return e.station || ((/\b(S\d+|TEST)\b/.exec(e.text||"")||[])[1]) || ""; }
+function evStation(e){ return e.station || ((/(?:^|[^A-Za-z0-9])(S\d+|TEST)(?![A-Za-z0-9])/.exec(e.text||"")||[])[1]) || ""; }   // auch „S10_Spiekeroog_…“
 function evWas(e){
   if (e.was) return e.was;
   if (e.art==="neu") return "Neue Übertragung";
@@ -667,14 +670,14 @@ function meldInfo(s){
   const m = s.meldungen, key = [], foot = [];
   if (!m) return {key, foot};
   const rep = m.rep || {}, mitte = m.mitte || 0, abg = (rep.offen||0) + (rep.abgeschnitten||0);
-  if (m.fehler) key.push(`<span class="w">⚠ ${m.fehler} Fehler beim Helfer</span>`);
+  if (m.fehler) key.push(`<span class="w">⚠ ${nf(m.fehler)} Fehler beim Helfer</span>`);
   if (mitte >= 3) key.push(`<span class="w">⚠ ${mitte}× Aufnahme abgebrochen</span>`);
   const parts = [];
   if (abg - mitte > 0) parts.push(`${abg - mitte}× Aufnahme nicht abgeschlossen (letzte Datei – normal beim Kartenwechsel)`);
   if (mitte > 0) parts.push(`${mitte}× nicht die letzte Datei – Stromunterbrechung (Akku/Kontakte prüfen) oder mehrere Karten in einem Ordner?`);
   Object.keys(REP_TXT).forEach(c => { if (rep[c]) parts.push(`${rep[c]}× ${REP_TXT[c]}`); });
   if (parts.length) foot.push("Reparaturen (Dateien vollständig nutzbar): " + esc(parts.join(" · ")));
-  if (m.fehler) foot.push(`<span class="w">Fehler beim Helfer: ${m.fehler} Datei(en) nicht umgewandelt</span>` + ((m.beispiele||[]).length ? " – " + esc(m.beispiele.join(" · ")) : ""));
+  if (m.fehler) foot.push(`<span class="w">Fehler beim Helfer: ${nf(m.fehler)} Datei(en) nicht umgewandelt</span>` + ((m.beispiele||[]).length ? " – " + esc(m.beispiele.join(" · ")) : ""));
   if (m.meldung) foot.push("Meldung beim Helfer: " + esc(m.meldung));
   if ((m.hinweise||[]).length) foot.push("Hinweise beim Helfer: " + esc(m.hinweise.join(" · ")));
   return {key, foot};
@@ -793,7 +796,7 @@ function renderCloud(c, sessions){
   const ageTxt = iso => { if (!iso) return "–"; const h = (Date.now()-new Date(iso))/36e5; return h<1 ? "< 1 Std" : h<48 ? Math.round(h)+" Std" : Math.round(h/24)+" Tage"; };
   let h = items.map(it => { const s = sk[it.key]||{}; const code = it.station || (it.key||"").split("_")[0];
     return `<tr><td><span class="kz" style="font-size:11px;background:${stColor(code)};color:${stInk(code)}">${esc(code)}</span> <b>${esc(s.station_name || SNAME[code] || "")}</b><div class="muted" style="font-size:12px">${esc(it.key)}</div></td><td>${stand(it)}</td>
-      <td class="n">${nf(it.audio)}${it.logs? `<div class="muted" style="font-size:11px">+ ${it.logs} Protokolle</div>`:""}</td><td class="n">${fmtBytes(it.bytes)}</td><td class="n">${ageTxt(it.aelteste)}</td></tr>`; }).join("");
+      <td class="n">${nf(it.audio)}${it.logs? `<div class="muted" style="font-size:11px">+ ${nf(it.logs)} Protokolle</div>`:""}</td><td class="n">${fmtBytes(it.bytes)}</td><td class="n">${ageTxt(it.aelteste)}</td></tr>`; }).join("");
   if (c.system) h += `<tr><td colspan="3" class="muted">Programmdaten (.cobis: Stand, Verlauf)</td><td class="n muted">${fmtBytes(c.system)}</td><td></td></tr>`;
   $("cqRows").innerHTML = h || '<tr><td colspan="5" class="muted">Die Cloud ist leer – alles abgeholt.</td></tr>';
 }

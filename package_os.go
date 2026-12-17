@@ -197,7 +197,7 @@ func macInfoPlist(ver string) string {
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>` + ver + `</string>
   <key>CFBundleVersion</key><string>` + ver + `</string>
-  <key>LSMinimumSystemVersion</key><string>11.0</string>
+  <key>LSMinimumSystemVersion</key><string>12.0</string>
   <key>LSUIElement</key><true/>
 </dict></plist>
 `

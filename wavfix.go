@@ -253,7 +253,7 @@ func readTrailingChunks(f *os.File, info *WavInfo) {
 		}
 		id := string(hdr[0:4])
 		size := int64(binary.LittleEndian.Uint32(hdr[4:8]))
-		if !validChunkID(id) || size > 16<<20 || pos+8+size > info.FileSize {
+		if !validChunkID(id) || size > (1<<24)-64 || pos+8+size > info.FileSize { // passt sonst nicht in einen FLAC-Block (24 Bit Länge)
 			return // Rest ist kein sauberer Chunk – ignorieren
 		}
 		body := make([]byte, size)

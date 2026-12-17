@@ -140,7 +140,7 @@ func copyPlainExe(src, dst string, size int64) error {
 		return err
 	}
 	defer in.Close()
-	tmp := dst + ".new"
+	tmp := dst + ".inst" // nicht „.new“: das benutzt ein gleichzeitig laufendes Auto-Update
 	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o755)
 	if err != nil {
 		return err
@@ -265,7 +265,7 @@ func handlePreset(isRecv *bool) bool {
 	}
 	if err := applyPreset(p, *isRecv); err != nil {
 		logf("Einrichtung übernehmen: %v", err)
-		fmt.Println("Die eingebaute Einrichtung ist ungültig:", err)
+		fmt.Println(tr("Die eingebaute Einrichtung ist ungültig:", "The built-in setup is invalid:"), err)
 		return false
 	}
 	logf("Eingebaute Einrichtung übernommen (%s %s)", p.Role, p.StationCode)
@@ -282,9 +282,24 @@ func handlePreset(isRecv *bool) bool {
 		logf("Installation: %v", err)
 		return false
 	}
+	// Installierte Kopie ist schon neuer (Auto-Update)? Dann nur die Einrichtung übernehmen und
+	// die installierte Version starten – nicht mit dieser älteren überschreiben (ab 0.9.23)
+	if b, err := os.ReadFile(target + ".version"); err == nil {
+		if iv := strings.TrimSpace(string(b)); iv != "" && versionLess(appVersion, iv) {
+			if _, err := os.Stat(target); err == nil {
+				logf("Installierte Version %s ist neuer als %s – nur Einrichtung übernommen", iv, appVersion)
+				fmt.Println(tr("Einrichtung übernommen. Die installierte Version ", "Setup applied. The installed version ") + iv + tr(" ist neuer und wird gestartet.", " is newer and will be started."))
+				if err := startDetached(target); err != nil {
+					logf("Start der installierten Kopie: %v", err)
+					return false
+				}
+				return true
+			}
+		}
+	}
 	if err := copyPlainExe(exe, target, size); err != nil {
 		logf("Installation nach %s: %v", target, err)
-		fmt.Println("Hinweis: Installation nicht möglich (" + err.Error() + ") – Programm läuft von hier.")
+		fmt.Println(tr("Hinweis: Installation nicht möglich (", "Note: installation not possible (") + err.Error() + tr(") – Programm läuft von hier.", ") – the program runs from here."))
 		return false
 	}
 	label := "CoBiS-Sender"
@@ -300,7 +315,7 @@ func handlePreset(isRecv *bool) bool {
 		logf("Verknüpfung: %v", err)
 	}
 	logf("Installiert nach %s", target)
-	fmt.Println("CoBiS wurde eingerichtet. Ab jetzt bitte über das Symbol „" + label + "“ auf dem Desktop starten.")
+	fmt.Println(tr("CoBiS wurde eingerichtet. Ab jetzt bitte über das Symbol „", "CoBiS has been set up. From now on please start it via the desktop icon “") + label + tr("“ auf dem Desktop starten.", "”."))
 	if err := startDetached(target); err != nil {
 		logf("Start der installierten Kopie: %v", err)
 		return false
@@ -473,4 +488,25 @@ func ensureIcon(isRecv bool) {
 		return
 	}
 	os.WriteFile(mark, []byte(time.Now().Format(time.RFC3339)), 0o644)
+}
+
+// noteInstalledVersion: die installierte Kopie merkt sich ihre Version (für handlePreset: eine
+// ältere ZIP überschreibt keine neuere Installation).
+func noteInstalledVersion() {
+	dir := installDir()
+	if dir == "" {
+		return
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return
+	}
+	if !strings.EqualFold(filepath.Clean(filepath.Dir(exe)), filepath.Clean(dir)) {
+		return
+	}
+	vf := exe + ".version"
+	if b, err := os.ReadFile(vf); err == nil && strings.TrimSpace(string(b)) == appVersion {
+		return
+	}
+	os.WriteFile(vf, []byte(appVersion+"\n"), 0o644)
 }

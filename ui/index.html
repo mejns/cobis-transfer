@@ -91,6 +91,7 @@
 <link rel="stylesheet" href="/dunkel.css">
 </head>
 <body>
+<div id="offline" class="error hidden" style="position:sticky;top:0;z-index:50;margin:0"></div>
 <canvas id="cmap"></canvas>
 <header>
   <img src="/logo-56.png" srcset="/logo-56.png 1x, /logo-70.png 1.25x, /logo-84.png 1.5x, /logo-98.png 1.75x, /logo-112.png 2x, /logo-140.png 2.5x, /logo-168.png 3x" alt="CoBiS">
@@ -263,7 +264,8 @@ function fmtEnd(sec){
 }
 function fillStations(sel){
   $("station").innerHTML = '<option value="">' + T("– bitte wählen –", "– please choose –") + '</option>' +
-    STATIONS.map(([c,n]) => `<option value="${c}|${n}" ${c===sel?"selected":""}>${c} · ${n}</option>`).join("");
+    STATIONS.map(([c,n]) => `<option value="${c}|${n}" ${c===sel?"selected":""}>${c} · ${n}</option>`).join("") +
+    (sel && !STATIONS.some(x => x[0] === sel) ? `<option value="${esc2(sel)}|${esc2((state.config||{}).station_name||sel)}" selected>${esc2(sel)} · ${esc2((state.config||{}).station_name||"")}</option>` : "");   // Station aus der Einrichtung, die (noch) nicht in der Liste steht
 }
 function showSetup(){ editing = true; skipSetup = false; const c = state.config; fillStations(c.station_code); $("helper").value = c.helper||""; $("target").value = c.target_ok ? (c.target_dir||"") : "";
   $("cloudCode").value = ""; cloudInfo(); render(); }
@@ -298,14 +300,16 @@ async function ls(p){
   try {
     const d = await api("/api/ls?path="+encodeURIComponent(p||""));
     mCur = d.path; $("mPath").value = d.path;
-    let html = d.path ? `<div onclick="ls('${esc(d.parent)}')">⬑ ${T("übergeordneter Ordner", "parent folder")}</div>` : "";
-    html += (d.dirs||[]).map(x => `<div onclick="ls('${esc(x.path)}')">📁 ${x.name.replace(/</g,"&lt;")}</div>`).join("");
+    let html = d.path ? `<div data-path="${escA(d.parent)}">⬑ ${T("übergeordneter Ordner", "parent folder")}</div>` : "";
+    html += (d.dirs||[]).map(x => `<div data-path="${escA(x.path)}">📁 ${esc2(x.name)}</div>`).join("");
     if (!html) html = '<div class="muted">' + T("(keine Unterordner)", "(no subfolders)") + '</div>';
     $("mList").innerHTML = html;
+    $("mList").querySelectorAll("[data-path]").forEach(el => el.addEventListener("click", () => ls(el.dataset.path)));
     $("mInfo").textContent = d.path ? (d.wavs ? d.wavs+T(" WAV-Dateien direkt in diesem Ordner", " WAV files directly in this folder") : T("Keine WAV-Dateien direkt in diesem Ordner (Unterordner werden mit durchsucht).", "No WAV files directly in this folder (subfolders are searched too).")) : T("Laufwerk auswählen", "Choose a drive");
   } catch(e){ $("mInfo").textContent = e.message; }
 }
 function esc(s){ return (s||"").replace(/\\/g,"\\\\").replace(/'/g,"\\'"); }
+const escA = s => String(s??"").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));   // für Attribute
 function setChosen(what, p){
   if (what === "target" || what === "transfer") $(what).value = p; else { source = p; $("srcPath").textContent = p; $("startBtn").disabled = true; $("srcInfo").innerHTML = T("Karte wird geprüft …", "Checking card …"); preview(p); }
 }
@@ -327,7 +331,7 @@ async function preview(p){
     if (mine.length > 1 && d.wavs) {
       if (d.station && !d.choose) {
         const m = mine.find(x => x.code === d.station); cardStation = d.station;
-        h += `<div style="margin-top:8px">Station: <b>${esc2(d.station)}${m? " · "+esc2(m.name):""}</b> <span class="muted">${T("(aus dem Dateinamen erkannt)", "(recognised from the file names)")}</span></div>`;
+        h += `<div style="margin-top:8px">Station: <b>${esc2(d.station)}${m? " · "+esc2(m.name):""}</b> <span class="muted">${d.station_quelle==="sitzung" ? T("(aus der begonnenen Übertragung)", "(from the transfer already started)") : T("(aus dem Dateinamen erkannt)", "(recognised from the file names)")}</span></div>`;
       } else {
         needStation = true;
         h += `<div style="margin-top:8px"><b>${T("Von welcher Station ist die Karte?", "Which station is the card from?")}</b><br>` + mine.map(x =>
@@ -346,9 +350,9 @@ async function nativePick(title, start){
 }
 
 async function start(){
-  $("startErr").classList.add("hidden");
-  try { await api("/api/start",{source, station: cardStation}); await poll(); }
-  catch(e){ $("startErr").textContent = e.message; $("startErr").classList.remove("hidden"); }
+  $("startErr").classList.add("hidden"); $("startBtn").disabled = true;   // kein zweiter Klick, solange die Anfrage läuft
+  try { await api("/api/start",{source, station: cardStation}); resetLocal = false; await poll(); }
+  catch(e){ $("startErr").textContent = e.message; $("startErr").classList.remove("hidden"); $("startBtn").disabled = false; }
 }
 async function switchStation(code){
   const st = STATIONS.find(x => x[0] === code); const c = state.config;
@@ -405,10 +409,18 @@ function wartHint(list){
   $("wartHint").innerHTML = out.join("<br>");
   $("wartHint").classList.toggle("hidden", !out.length);
 }
-async function resumeConv(src, st){ try { await api("/api/start", {source: src, station: st||""}); resetLocal=false; await poll(); } catch(e){ alert(e.message); } }
+let reqBusy = false;   // Weiter/Fortsetzen nicht doppelt auslösen
+async function resumeConv(src, st){ if (reqBusy) return; reqBusy = true; try { await api("/api/start", {source: src, station: st||""}); resetLocal=false; await poll(); } catch(e){ alert(e.message); } finally { reqBusy = false; } }
+async function resumeJob(){   // Knopf „▶ Weiter“ nach Anhalten oder Fehler
+  const j = state.job || {};
+  if (j.transfer && j.session_id && j.stage === "transfer") return resumeTr(j.session_id);   // nur noch hochladen: Karte nicht nötig
+  return resumeConv(j.source, "");
+}
 let cardStation = "", needStation = false;
-async function resumeTr(id){ try { await api("/api/resume-transfer", {ID:id}); resetLocal=false; await poll(); } catch(e){ alert(e.message); } }
-async function stopJob(){ await api("/api/stop",{}); }
+async function resumeTr(id){ if (reqBusy) return; reqBusy = true; try { await api("/api/resume-transfer", {ID:id}); resetLocal=false; await poll(); } catch(e){ alert(e.message); } finally { reqBusy = false; } }
+let stopping = false;
+async function stopJob(){ stopping = true; $("stopBtn").disabled = true; $("stopBtn").textContent = T("wird angehalten …", "pausing …");
+  try { await api("/api/stop",{}); } catch(e){ stopping = false; $("stopBtn").disabled = false; alert(e.message); } }
 function reset(){ setTimeout(loadHistory, 50); source=""; $("srcPath").textContent=T("– noch nichts gewählt –", "– nothing chosen yet –"); $("srcInfo").textContent=""; $("startBtn").disabled=true; state.job.phase="idle"; resetLocal=true; render(); }
 let resetLocal = false;
 
@@ -483,6 +495,9 @@ function render(){
     $("notesBox").classList.toggle("hidden", !notes.length); $("nCount").textContent = notes.length;
     $("notes").innerHTML = notes.slice().reverse().map(n=>"<li>"+n.replace(/</g,"&lt;")+"</li>").join("");
     const running = ["scan","convert"].includes(j.phase);
+    if (j.phase === "error") $("runMsg").textContent = "";   // steht schon rot darunter
+    if (!running && stopping) { stopping = false; }
+    if (!stopping) { $("stopBtn").disabled = false; $("stopBtn").textContent = T("Anhalten", "Pause"); }
     $("stopBtn").classList.toggle("hidden", !running);
     $("openBtn").classList.toggle("hidden", !j.session_dir);
     const canResume = (j.phase==="stopped" || j.phase==="error") && j.source;
@@ -503,7 +518,9 @@ function render(){
     document.title = running ? Math.floor(pct)+" % · CoBiS-Sender" : "CoBiS-Sender";
   }
 }
-async function poll(){ try { state = await api("/api/state"); if (state.config && state.config.lang && state.config.lang !== LANG) useLang(state.config.lang); if (["scan","convert"].includes(state.job.phase)) resetLocal=false; render(); } catch(e) {} }
+let pollFails = 0;
+async function poll(){ try { state = await api("/api/state"); pollFails = 0; $("offline").classList.add("hidden"); if (state.config && state.config.lang && state.config.lang !== LANG) useLang(state.config.lang); if (["scan","convert"].includes(state.job.phase)) resetLocal=false; render(); }
+  catch(e) { if (++pollFails >= 5) { $("offline").textContent = e.message; $("offline").classList.remove("hidden"); } } }   // Programm weg: nicht weiter alte Zahlen zeigen
 applyLang();
 setInterval(poll, 1000); poll();
 setInterval(() => { if (!$("pick").classList.contains("hidden")) loadHistory(); }, 5000); setTimeout(loadHistory, 600);

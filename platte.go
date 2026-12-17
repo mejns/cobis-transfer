@@ -217,11 +217,21 @@ func appendDiskLedger(diskPath, key, flac, sha, rel string) error {
 	if _, err := os.Stat(filepath.Join(metaDir(diskPath), diskMetaName)); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(diskLedgerPath(diskPath, key), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	lp := diskLedgerPath(diskPath, key)
+	f, err := os.OpenFile(lp, os.O_CREATE|os.O_APPEND|os.O_RDWR, 0o644)
 	if err != nil {
 		return err
 	}
-	_, err = f.WriteString(ledgerLine(flac, ledgerEntry{sha: sha, rel: rel}))
+	line := ledgerLine(flac, ledgerEntry{sha: sha, rel: rel})
+	// letzte Zeile abgebrochen (Platte beim Schreiben abgezogen)? Dann erst Zeilenende, sonst klebte
+	// der neue Eintrag an den Rest und wäre unlesbar (ab 0.9.23)
+	if st, serr := f.Stat(); serr == nil && st.Size() > 0 {
+		last := make([]byte, 1)
+		if _, rerr := f.ReadAt(last, st.Size()-1); rerr == nil && last[0] != '\n' {
+			line = "\n" + line
+		}
+	}
+	_, err = f.WriteString(line)
 	if serr := f.Sync(); err == nil {
 		err = serr
 	}

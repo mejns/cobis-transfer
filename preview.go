@@ -135,6 +135,7 @@ func normalizeSource(p string) string {
 // previewMulti: Helfer mit mehreren Stationen – Station aus dem Dateinamen erkennen.
 // station = erkannte Station; choose = Oberfläche muss kurz nachfragen.
 func previewMulti(cfg Config, src string, recs map[string]bool) map[string]any {
+	from := "datei" // woher die Station stammt: Dateiname oder begonnene Übertragung
 	recList := []string{}
 	for r := range recs {
 		recList = append(recList, r)
@@ -164,12 +165,12 @@ func previewMulti(cfg Config, src string, recs map[string]bool) map[string]any {
 		choose = true
 	default:
 		if k := sessionStationForSource(src); k != "" {
-			station = k
+			station, from = k, "sitzung"
 		} else {
 			choose = true
 		}
 	}
-	return map[string]any{"recorders": recList, "warnings": warnings, "station": station, "choose": choose, "suggest": ""}
+	return map[string]any{"recorders": recList, "warnings": warnings, "station": station, "choose": choose, "suggest": "", "station_quelle": from}
 }
 
 func msgNoRecordings() string {

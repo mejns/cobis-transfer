@@ -198,6 +198,10 @@ func (r *Receiver) loadInheritance(ctx context.Context, rm Remote, reg *registry
 
 // ---------- Stand und Verlauf beim Aktivwerden aus der Cloud ----------
 
+var syncBroken int // Runden in Folge mit unlesbarem Stand in der Cloud
+
+var syncRetryWait = 3 * time.Second // Pause vor dem zweiten Lesen (Tests: kürzer)
+
 // syncFromCloud: Wird dieser Rechner aktiv, erst den Stand des bisher aktiven Rechners
 // übernehmen (Übertragungen, Verlauf), damit beim Veröffentlichen nichts verloren geht.
 func (r *Receiver) syncFromCloud(ctx context.Context, rm Remote) bool {
@@ -211,17 +215,51 @@ func (r *Receiver) syncFromCloud(ctx context.Context, rm Remote) bool {
 		logf("Entscheidungen in die Cloud: %v", err)
 	}
 	var buf bytes.Buffer
-	err := rm.Get(ctx, ".cobis/empfaenger.json", &buf)
-	if err != nil && !errors.Is(err, errNotFound) {
+	var info RalphInfo
+	var err error
+	readOK, sawBroken := false, false
+	// Der andere Rechner schreibt die Datei evtl. gerade (halb gelesen oder kurz „nicht da“
+	// während des Umbenennens): kurz warten und noch einmal lesen (ab 0.9.23)
+	for try := 0; try < 2; try++ {
+		if try > 0 {
+			select {
+			case <-ctx.Done():
+				return false
+			case <-time.After(syncRetryWait):
+			}
+		}
+		buf.Reset()
+		err = rm.Get(ctx, ".cobis/empfaenger.json", &buf)
+		if err != nil && !errors.Is(err, errNotFound) {
+			return false
+		}
+		if err == nil {
+			if json.Unmarshal(buf.Bytes(), &info) == nil {
+				readOK = true
+				break
+			}
+			sawBroken = true
+		}
+	}
+	if errors.Is(err, errNotFound) && sawBroken { // erst unlesbar, dann kurz weg: nicht als „gibt es nicht“ werten
 		return false
 	}
-	if err == nil {
-		var info RalphInfo
-		if json.Unmarshal(buf.Bytes(), &info) == nil {
+	if err == nil && !readOK { // dauerhaft unlesbar: höchstens drei Runden warten, dann weiter
+		syncBroken++
+		if syncBroken < 3 {
+			return false
+		}
+		r.event("fehler", "Stand in der Cloud (.cobis/empfaenger.json) ist unlesbar – wird aus diesem Rechner neu geschrieben")
+	} else {
+		syncBroken = 0
+	}
+	if readOK {
+		{
 			r.mu.Lock()
 			for i := range info.Sessions {
 				s := info.Sessions[i]
-				if l, ok := r.sessions[s.Key]; !ok || l.Secured < s.Secured || (!l.Complete && s.Complete) {
+				other := info.Rechner != "" && info.Rechner != hostName() // dort zuletzt gearbeitet: dessen Markierung gilt
+				if l, ok := r.sessions[s.Key]; !ok || l.Secured < s.Secured || (!l.Complete && s.Complete) || (other && l.Extern != s.Extern) {
 					s.Folder = ""
 					if ok {
 						s.Folder = l.Folder

@@ -112,7 +112,9 @@ func acquireLock(ctx context.Context, rm Remote, force, eligible bool) (bool, lo
 	if err != nil && !errors.Is(err, errNotFound) {
 		return false, lockInfo{}, time.Time{}, err
 	}
-	if broken { // evtl. nur gerade beim Schreiben erwischt: noch einmal lesen
+	// unlesbar oder kurz „nicht da“ (während der andere Rechner sie per MOVE erneuert): noch
+	// einmal lesen – erst zweimal „nicht da“ gilt als keine Sperre (ab 0.9.23)
+	if broken || (li == nil && errors.Is(err, errNotFound)) {
 		time.Sleep(lockWait)
 		if li, mt, broken, err = readLock(ctx, rm); err != nil && !errors.Is(err, errNotFound) {
 			return false, lockInfo{}, time.Time{}, err

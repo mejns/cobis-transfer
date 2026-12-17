@@ -5,6 +5,7 @@ package main
 
 import (
 	"encoding/csv"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -231,7 +232,11 @@ func parseSummary(p string) (LogSummary, bool) {
 			break
 		}
 		if err != nil {
-			continue
+			var pe *csv.ParseError
+			if errors.As(err, &pe) {
+				continue // kaputte Zeile überspringen
+			}
+			break // Lesefehler (Platte weg, defekter Sektor): nicht endlos wiederholen
 		}
 		if len(rec) > 0 && len(hdr) > 0 && strings.TrimSpace(rec[0]) == strings.TrimSpace(hdr[0]) {
 			s.Neustarts++

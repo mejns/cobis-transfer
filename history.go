@@ -36,6 +36,7 @@ type HistoryItem struct {
 }
 
 func history() []HistoryItem {
+	relocateSessions() // neuer Laufwerksbuchstabe: ältere Übertragungen mitnehmen
 	cfgMu.Lock()
 	m := loadSessions()
 	cfgMu.Unlock()
@@ -105,6 +106,7 @@ func (j *Job) StartTransferOnly(fp string, cfg Config) error {
 	if j.Running() {
 		return fmt.Errorf("%s", msgBusy())
 	}
+	relocateSessions() // neuer Laufwerksbuchstabe
 	cfgMu.Lock()
 	s, ok := loadSessions()[fp]
 	cfgMu.Unlock()
@@ -133,10 +135,23 @@ func (j *Job) StartTransferOnly(fp string, cfg Config) error {
 	if sf.Station == "" {
 		sf.Station = st
 	}
+	if sf.Fehler == 0 { // status.json fehlt oder ist alt: Fehlerzahl aus der Dateiliste
+		sf.Fehler = summarizeState(loadState(filepath.Join(s.Dir, "state.jsonl"))).Fehler
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	j.mu.Lock()
+	if j.st.Phase == "scan" || j.st.Phase == "convert" { // zweiter Klick
+		j.mu.Unlock()
+		cancel()
+		return fmt.Errorf("%s", msgBusy())
+	}
+	tb := sf.TotalBytes // Umfang und Fehlerzahl aus der Umwandlung übernehmen (sonst stünde 1 Byte / 0 Fehler in der Cloud)
+	if tb <= 0 {
+		tb = 1
+	}
 	j.st = JobStatus{SessionID: fp, Phase: "convert", Mode: "flac", Message: tr("Hochladen wird fortgesetzt …", "Resuming upload …"), Source: s.Source, SessionDir: s.Dir,
-		TotalFiles: sf.TotalFiles, DoneFiles: sf.TotalFiles, TotalBytes: 1, DoneBytes: 1, Transfer: true,
+		TotalFiles: sf.TotalFiles, DoneFiles: sf.TotalFiles, TotalBytes: tb, DoneBytes: tb, Transfer: true, Stage: "transfer",
+		FlacBytes: sf.FlacBytes, Repaired: sf.Repaired, Unusable: sf.Unusable, Errors: sf.Fehler,
 		TrDir: trDir, FirstFile: sf.FirstFile, LastFile: sf.LastFile}
 	j.meta = sf.statusMeta
 	if j.meta.Fingerprint == "" {
@@ -149,17 +164,32 @@ func (j *Job) StartTransferOnly(fp string, cfg Config) error {
 	j.current = map[string]bool{}
 	j.started = time.Now()
 	j.trStart, j.trCopied = time.Time{}, 0
+	j.newBytes = 0 // Messwerte des vorigen Laufs nicht mitnehmen
+	j.upBusy, j.upAudio, j.upFails, j.convLast, j.perfFinal = 0, 0, 0, 0, false
+	j.flacFiles, j.flacB = 0, 0
+	j.perfLast = time.Now()
+	if j.upActive > 0 {
+		j.upSince = time.Now()
+	}
 	j.mu.Unlock()
 	setSessionTransfer(fp, trDir)
 	go func() {
 		keepAwake(true)
 		defer keepAwake(false)
-		if j.uploadUntilDone(ctx, s.Dir) != nil {
+		stopTick := j.statusTicker() // Lebenszeichen für den Empfänger wie beim normalen Lauf
+		err := j.uploadUntilDone(ctx, s.Dir)
+		stopTick()
+		if err != nil {
+			j.writeStatusFile()
 			return
 		}
 		j.set(func(st *JobStatus) {
 			st.Phase = "done"
 			st.Message = tr("Fertig! Alle Dateien sind zu CoBiS hochgeladen.", "Done! All files have been uploaded to CoBiS.")
+			if st.Errors > 0 {
+				st.Message = fmt.Sprintf(tr("Hochgeladen – aber %d Datei(en) konnten nicht umgewandelt werden und fehlen bei CoBiS. Bitte die Karte noch nicht formatieren: Karte noch einmal wählen und starten. Klappt es wieder nicht, CoBiS Bescheid geben.",
+					"Uploaded – but %d file(s) could not be converted and are missing at CoBiS. Please do not format the card yet: select the card again and start. If it fails again, let CoBiS know."), st.Errors)
+			}
 		})
 		j.writeStatusFile()
 	}()

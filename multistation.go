@@ -85,7 +85,7 @@ func stationOfDir(dir string) string {
 	}
 	if i := strings.Index(b, "_"); i > 0 {
 		k := strings.ToUpper(b[:i])
-		if len(k) >= 2 && k[0] == 'S' {
+		if (len(k) >= 2 && k[0] == 'S') || k == "TEST" {
 			return k
 		}
 	}
@@ -105,17 +105,19 @@ func cardStations(recorders []string) []string {
 	return out
 }
 
-// sessionStationForSource: Station einer schon begonnenen Übertragung dieser Karte.
+// sessionStationForSource: Station einer schon begonnenen Übertragung DIESER Karte – erkannt am
+// Fingerabdruck der Aufnahmen, nicht am Laufwerk (ab 0.9.23: eine neue Karte einer anderen
+// Station im selben Laufwerk bekam sonst die Station der alten Übertragung).
 func sessionStationForSource(src string) string {
+	wavs, _, err := scanSource(src)
+	if err != nil || len(wavs) == 0 {
+		return ""
+	}
 	cfgMu.Lock()
 	m := loadSessions()
 	cfgMu.Unlock()
-	for _, s := range m {
-		if s.Source != "" && strings.EqualFold(filepath.Clean(s.Source), filepath.Clean(src)) && !s.Complete {
-			if k := stationOfDir(s.Dir); k != "" {
-				return k
-			}
-		}
+	if s, ok := m[fingerprint(wavs)]; ok { // auch nach fertiger Umwandlung (Hochladen kann noch offen sein)
+		return stationOfDir(s.Dir)
 	}
 	return ""
 }

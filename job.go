@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -252,7 +253,30 @@ type statusFile struct {
 	Hinweise []string `json:"hinweise,omitempty"`
 }
 
+var statusWriteMu sync.Mutex // Lebenszeichen und Schlussstand nicht gleichzeitig schreiben (ab 0.9.23)
+
+// statusTicker: status.json alle 15 s schreiben; stop() wartet, bis der Ticker wirklich steht.
+func (j *Job) statusTicker() (stop func()) {
+	quit, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		t := time.NewTicker(15 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-quit:
+				return
+			case <-t.C:
+				j.writeStatusFile()
+			}
+		}
+	}()
+	return func() { close(quit); <-done }
+}
+
 func (j *Job) writeStatusFile() {
+	statusWriteMu.Lock()
+	defer statusWriteMu.Unlock()
 	s := j.Status()
 	if s.SessionDir == "" {
 		return
@@ -401,6 +425,14 @@ func (j *Job) set(f func(s *JobStatus)) {
 
 func (j *Job) note(msg string) {
 	j.set(func(s *JobStatus) {
+		if strings.HasPrefix(msg, "Cloud:") { // Netzausfall: nur der neueste Cloud-Hinweis bleibt (verdrängt sonst die Datei-Hinweise)
+			for i := len(s.Notes) - 1; i >= 0; i-- {
+				if strings.HasPrefix(s.Notes[i], "Cloud:") {
+					s.Notes = append(s.Notes[:i], s.Notes[i+1:]...)
+					break
+				}
+			}
+		}
 		s.Notes = append(s.Notes, msg)
 		if len(s.Notes) > 200 {
 			s.Notes = s.Notes[len(s.Notes)-200:]
@@ -435,6 +467,11 @@ func (j *Job) Start(source string, cfg Config) error {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	j.mu.Lock()
+	if j.st.Phase == "scan" || j.st.Phase == "convert" { // zweiter Klick während der Prüfungen oben
+		j.mu.Unlock()
+		cancel()
+		return fmt.Errorf("%s", msgBusy())
+	}
 	j.st = JobStatus{Phase: "scan", Message: tr("Dateien werden gesucht …", "Searching for files …"), Source: source}
 	j.cancel = cancel
 	j.current = map[string]bool{}
@@ -451,24 +488,12 @@ func (j *Job) Start(source string, cfg Config) error {
 	go func() {
 		keepAwake(true)
 		defer keepAwake(false)
-		stopTick := make(chan struct{})
-		go func() {
-			t := time.NewTicker(15 * time.Second)
-			defer t.Stop()
-			for {
-				select {
-				case <-stopTick:
-					return
-				case <-t.C:
-					j.writeStatusFile()
-				}
-			}
-		}()
+		stopTick := j.statusTicker()
 		if err := j.run(ctx, source, cfg); err != nil {
 			j.set(func(s *JobStatus) { s.Phase = "error"; s.Message = err.Error() })
 			logf("Fehler: %v", err)
 		}
-		close(stopTick)
+		stopTick()
 		j.writeStatusFile()
 	}()
 	return nil
@@ -482,9 +507,19 @@ var skipDirs = map[string]bool{
 var nameRe = regexp.MustCompile(`^(.+?)_(\d{8})_(\d{6})`)
 
 func scanSource(src string) (wavs, others []srcFile, err error) {
+	var readErr error
 	err = filepath.WalkDir(src, func(p string, d os.DirEntry, e error) error {
 		if e != nil {
-			return nil // unlesbare Ordner überspringen
+			// geschützte Systemordner (z. B. auf einer Festplatte): überspringen. Jeder andere
+			// Lesefehler heißt: die Karte ist nicht vollständig lesbar – sonst gälte eine Teilmenge
+			// als „alle Aufnahmen“ und die Karte würde zum Formatieren freigegeben (ab 0.9.23)
+			if (!os.IsPermission(e) || p == src) && readErr == nil { // Karte selbst nicht lesbar zählt immer
+				readErr = e
+			}
+			if d != nil && d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
 		}
 		name := d.Name()
 		if d.IsDir() {
@@ -497,7 +532,13 @@ func scanSource(src string) (wavs, others []srcFile, err error) {
 			return nil // macOS-Begleitdateien
 		}
 		info, e := d.Info()
-		if e != nil || !info.Mode().IsRegular() {
+		if e != nil {
+			if !os.IsNotExist(e) && readErr == nil {
+				readErr = e
+			}
+			return nil
+		}
+		if !info.Mode().IsRegular() {
 			return nil
 		}
 		rel, _ := filepath.Rel(src, p)
@@ -506,13 +547,30 @@ func scanSource(src string) (wavs, others []srcFile, err error) {
 		switch {
 		case ext == ".wav" || ext == ".flac":
 			wavs = append(wavs, f)
-		case info.Size() < 50<<20:
+		case isRecorderLog(f.Rel, info.Size()):
 			others = append(others, f)
 		}
 		return nil
 	})
+	if err == nil && readErr != nil {
+		err = fmt.Errorf(tr("die Karte ist nicht vollständig lesbar (%v) – bitte die Karte neu einstecken (ggf. anderen Kartenleser verwenden) und noch einmal wählen",
+			"the card cannot be read completely (%v) – please re-insert the card (try another card reader if needed) and choose it again"), readErr)
+	}
 	sort.Slice(wavs, func(a, b int) bool { return wavs[a].Rel < wavs[b].Rel })
 	return
+}
+
+// isRecorderLog: nur Protokolle der Rekorder mitnehmen (Kartenwurzel oder ein Ordner darunter,
+// typische Endungen, klein) – keine privaten Dateien, falls ein ganzes Laufwerk gewählt wird (ab 0.9.23).
+func isRecorderLog(rel string, size int64) bool {
+	if size >= 50<<20 || strings.Count(rel, "/") > 1 { // Summary-Dateien wachsen bei Daueraufnahme
+		return false
+	}
+	switch strings.ToLower(path.Ext(rel)) {
+	case ".txt", ".csv", ".log", ".minidiags", ".miniconfig":
+		return true
+	}
+	return false
 }
 
 func fingerprint(wavs []srcFile) string {
@@ -618,9 +676,11 @@ func (j *Job) run(ctx context.Context, src string, cfg Config) error {
 	var total, doneBytes int64
 	var todo []srcFile
 	resumed := 0
+	kept := map[string]bool{} // übernommene Einträge (nur diese zählen vorab – die übrigen zählt finish())
 	for _, w := range wavs {
 		total += w.Size
 		if e, ok := done[w.Rel]; ok && (entryStillValid(e, audioDir) || (e.Flac != "" && e.Status != "fehler" && gone["audio/"+e.Flac])) {
+			kept[w.Rel] = true
 			doneBytes += w.Size
 			resumed++
 		} else {
@@ -680,7 +740,10 @@ func (j *Job) run(ctx context.Context, src string, cfg Config) error {
 			s.FirstFile = first.Format("02.01.2006 15:04")
 			s.LastFile = last.Format("02.01.2006 15:04")
 		}
-		for _, e := range done {
+		for rel, e := range done {
+			if !kept[rel] {
+				continue // wird neu umgewandelt
+			}
 			s.FlacBytes += e.Bytes
 			if e.Flac != "" {
 				j.flacFiles++
@@ -705,6 +768,9 @@ func (j *Job) run(ctx context.Context, src string, cfg Config) error {
 
 	// Logdateien kopieren (klein, jedes Mal aktualisieren).
 	for _, o := range others {
+		if ctx.Err() != nil {
+			break // „Anhalten“ sofort
+		}
 		dst := filepath.Join(sessionDir, "logs", filepath.FromSlash(o.Rel))
 		os.MkdirAll(filepath.Dir(dst), 0o755)
 		if err := copyFile(o.Abs, dst); err != nil {
@@ -814,8 +880,12 @@ loop:
 	if err := writeReport(sessionDir, cfg, wavs, all, first, last, prefix, fp); err != nil {
 		return err
 	}
+	// Umwandlung fertig: schon jetzt vermerken – wird das Hochladen unterbrochen, lässt es sich
+	// in „Bisherige Übertragungen“ ohne Karte fortsetzen (ab 0.9.23)
+	markSessionComplete(fp)
 	if useCloud {
 		j.set(func(s *JobStatus) {
+			s.Stage = "transfer" // „Weiter“ nach Anhalten: nur noch hochladen, ohne Karte
 			s.Message = tr("Umwandlung fertig – Dateien werden zu CoBiS hochgeladen …", "Conversion done – files are being uploaded to CoBiS …")
 		})
 		j.writeStatusFile()
@@ -823,7 +893,6 @@ loop:
 			return nil
 		}
 	}
-	markSessionComplete(fp)
 	j.set(func(s *JobStatus) {
 		s.Phase = "done"
 		s.Message = tr("Fertig! Alle Aufnahmen sind geprüft und liegen als FLAC auf der Festplatte.", "Done! All recordings are checked and saved as FLAC on the hard drive.")
@@ -912,11 +981,13 @@ func (j *Job) processFile(f srcFile, audioDir, sessionDir string, refFmt *WavFor
 		}
 		if err := copyFile(f.Abs, dst); err != nil {
 			e.Status, e.Error = "fehler", err.Error()
+			j.note(name + ": " + err.Error())
 			return finish(e)
 		}
 		size, sum, err := hashFile(dst)
 		if err != nil {
 			e.Status, e.Error = "fehler", err.Error()
+			j.note(name + ": " + err.Error())
 			return finish(e)
 		}
 		e.Status, e.Flac, e.Bytes, e.SHA256 = "ok", cloudRel, size, sum

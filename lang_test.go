@@ -22,7 +22,7 @@ import (
 var germanRe = regexp.MustCompile(`[äöüßÄÖÜ]|(?i:\b(und|nicht|bitte|wird|werden|wählen|Datei|Dateien|Ordner|Festplatte|Karte|noch|fertig|von|bis|ist|sind|Fehler|keine|Keine|Hochladen|Umwandeln|Einstellungen|Abbrechen|Speichern|Weiter|Zurück|Schließen|Öffnen|Station wählen)\b)`)
 
 // Interne Kennwerte (keine Anzeige): Status- und Engpass-Werte.
-var machineValues = map[string]bool{"fehler": true, "unbrauchbar": true, "hochladen": true, "umwandeln": true, "gemischt": true}
+var machineValues = map[string]bool{"fehler": true, "unbrauchbar": true, "hochladen": true, "umwandeln": true, "gemischt": true, "datei": true, "sitzung": true}
 
 // Texte, die in beiden Sprachen gleich sind.
 var sameInBoth = map[string]bool{"CoBiS-Sender": true, "Version": true, "· Update:": true, "Station": true, "Start": true,
@@ -111,7 +111,7 @@ func TestUIScriptTranslated(t *testing.T) {
 // Go: Meldungen des Senders müssen in tr("…", "…") stehen.
 // Nicht geprüft: Protokoll (logf), Empfänger-Ereignisse, Konsole des Erstell-Scripts, Bericht für CoBiS.
 var senderGoFiles = []string{"preview.go", "job.go", "history.go", "upload.go", "wavfix.go", "verify.go", "encode.go",
-	"multistation.go", "update.go", "config.go", "remote.go", "main.go", "pickdir_windows.go", "platz.go"}
+	"multistation.go", "update.go", "config.go", "remote.go", "main.go", "pickdir_windows.go", "platz.go", "fat.go"}
 
 var goSkipCalls = map[string]bool{"logf": true, "event": true, "sevent": true, "Println": true, "Printf": true, "tr": true, "MustCompile": true}
 

@@ -19,7 +19,7 @@ import (
 	"time"
 )
 
-const appVersion = "0.9.22"
+const appVersion = "0.9.23"
 const (
 	portHelper   = 47831
 	portReceiver = 47832
@@ -54,6 +54,7 @@ func main() {
 	if observer {
 		isRecv = true
 	}
+	noteInstalledVersion()
 	if handlePreset(&isRecv) {
 		return
 	}
@@ -78,7 +79,8 @@ func main() {
 	}
 	// Mac: die Einrichtung liegt im Paket und wird bei jedem Start gelesen – das ist kein Grund,
 	// eine laufende gleiche Version abzulösen (sonst beendet ein zweiter Doppelklick den Sender)
-	force := (presetApplied && runtime.GOOS != "darwin") || os.Getenv("COBIS_INSTALLED") == "1"
+	// (Linux liest den Block ebenfalls bei jedem Start – gleiches gilt dort)
+	force := (presetApplied && runtime.GOOS == "windows") || os.Getenv("COBIS_INSTALLED") == "1"
 	if err != nil && takeOver(addr, force) {
 		// ältere Version wurde beendet – Port erneut versuchen
 		for i := 0; i < 20 && err != nil; i++ {
@@ -88,7 +90,7 @@ func main() {
 	}
 	if err != nil {
 		// Läuft schon – nur das Fenster öffnen.
-		fmt.Println(title, "läuft bereits. Öffne", url)
+		fmt.Println(title, tr("läuft bereits. Öffne", "is already running. Opening"), url)
 		openURL(url)
 		time.Sleep(time.Second)
 		return
@@ -199,7 +201,7 @@ func main() {
 				errJSON(w, err)
 				return
 			}
-			go recv.scanOnce()
+			recv.requestScan()
 			okJSON(w, nil)
 		})
 		mux.HandleFunc("/api/recv/erbe-aufheben", func(w http.ResponseWriter, r *http.Request) {
@@ -215,7 +217,7 @@ func main() {
 				return
 			}
 			recv.event("info", fmt.Sprintf("Platte %d übernimmt die Liste der vorigen Platte nicht mehr – der Abgleich befüllt sie", req.Linie))
-			go recv.scanOnce()
+			recv.requestScan()
 			okJSON(w, nil)
 		})
 		mux.HandleFunc("/api/recv/uebernehmen", func(w http.ResponseWriter, r *http.Request) {
@@ -227,7 +229,7 @@ func main() {
 				errJSON(w, fmt.Errorf("%s", msg))
 				return
 			}
-			go recv.scanOnce()
+			recv.requestScan()
 			okJSON(w, nil)
 		})
 		mux.HandleFunc("/api/recv/ort", func(w http.ResponseWriter, r *http.Request) {
@@ -314,10 +316,10 @@ func main() {
 
 	fmt.Println("==============================================")
 	fmt.Println(" " + title + " " + appVersion)
-	fmt.Println(" Die Bedienung läuft im Browser:")
+	fmt.Println(tr(" Die Bedienung läuft im Browser:", " The program is operated in the browser:"))
 	fmt.Println(" ", url)
-	fmt.Println(" Dieses Fenster bitte offen lassen, solange")
-	fmt.Println(" umgewandelt wird. Zum Beenden: Fenster schließen.")
+	fmt.Println(tr(" Dieses Fenster bitte offen lassen, solange", " Please keep this window open while"))
+	fmt.Println(tr(" umgewandelt wird. Zum Beenden: Fenster schließen.", " converting. To quit: close this window."))
 	fmt.Println("==============================================")
 	if !updated {
 		go func() { time.Sleep(400 * time.Millisecond); openURL(url) }()
@@ -329,6 +331,10 @@ func main() {
 	}
 }
 
+// Aktionen, die nur per POST (mit Kopfzeile X-CoBiS) ausgelöst werden dürfen.
+var postOnly = map[string]bool{"/api/quit": true, "/api/stop": true, "/api/recv/uebernehmen": true,
+	"/api/pickdir": true, "/api/cloud/test": true, "/api/recv/openfolder": true, "/api/open": true}
+
 // guard: nur Zugriffe vom eigenen Rechner/Browserfenster zulassen.
 func guard(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -338,10 +344,24 @@ func guard(h http.Handler) http.Handler {
 			return
 		}
 		// Aktionen ohne Body nur per POST (sonst per <img src=…> von fremden Seiten auslösbar)
-		if r.Method != http.MethodPost && (r.URL.Path == "/api/quit" || r.URL.Path == "/api/stop" || r.URL.Path == "/api/recv/uebernehmen") {
+		if r.Method != http.MethodPost && postOnly[r.URL.Path] {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
+		// Aufrufe von fremden Webseiten (eingebettete Bilder, Links, Formulare) abweisen: der
+		// Browser meldet die Herkunft (ab 0.9.23). Das eigene Fenster ist „same-origin“, eine
+		// eingetippte Adresse „none“; das Programm selbst (Ablösen) sendet keinen der Kopfzeilen.
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			if sfs := r.Header.Get("Sec-Fetch-Site"); sfs != "" && sfs != "same-origin" && sfs != "none" {
+				http.Error(w, "forbidden", http.StatusForbidden)
+				return
+			}
+			if o := r.Header.Get("Origin"); o != "" && o != "http://"+host {
+				http.Error(w, "forbidden", http.StatusForbidden)
+				return
+			}
+		}
+		w.Header().Set("X-Frame-Options", "DENY")
 		if r.Method != http.MethodGet && r.Header.Get("X-CoBiS") != "1" {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
@@ -477,7 +497,7 @@ func apiStart(w http.ResponseWriter, r *http.Request) {
 		cfg = nc
 	}
 	if tgt, err := filepath.Abs(cfg.TargetDir); err == nil {
-		if s, err := filepath.Abs(src); err == nil && strings.HasPrefix(strings.ToLower(tgt), strings.ToLower(s)) {
+		if s, err := filepath.Abs(src); err == nil && inside(tgt, s) {
 			errJSON(w, fmt.Errorf("%s", tr("der Zielordner darf nicht auf der Speicherkarte liegen", "the target folder must not be on the memory card")))
 			return
 		}
@@ -543,19 +563,63 @@ func takeOver(addr string, force bool) bool {
 		}
 	}
 	defer resp.Body.Close()
-	var st struct {
+	type stateResp struct {
 		Data struct {
 			Version string `json:"version"`
+			Busy    string `json:"busy"` // Empfänger: lädt oder kopiert gerade
 			Job     struct {
 				Phase string `json:"phase"`
 			} `json:"job"`
 		} `json:"data"`
 	}
+	var st stateResp
 	if json.NewDecoder(resp.Body).Decode(&st) != nil || (!force && !versionLess(st.Data.Version, appVersion)) {
 		return false
 	}
+	// Empfänger mitten in der Arbeit: nicht abbrechen, sondern warten (höchstens 15 min, ab 0.9.23).
+	// /api/state gibt es auf beiden Ports; „busy“ steht nur in /api/recv/state.
+	cb := &http.Client{Timeout: 10 * time.Second} // der arbeitende Empfänger antwortet evtl. langsamer
+	recvBusy := func() (string, bool) {
+		r2, err := cb.Get("http://" + addr + "/api/recv/state")
+		if err != nil {
+			return "", false // nicht (mehr) erreichbar
+		}
+		defer r2.Body.Close()
+		if r2.StatusCode != http.StatusOK {
+			return "", true // Sender: kein Empfänger-Zustand
+		}
+		var s2 stateResp
+		json.NewDecoder(r2.Body).Decode(&s2)
+		return s2.Data.Busy, true
+	}
+	b0, up0 := recvBusy()
+	if !up0 { // keine Antwort: nicht blind beenden – die Port-Schleife des Aufrufers klärt den Rest
+		return true
+	}
+	if b := b0; b != "" {
+		fmt.Println("Der laufende Empfänger arbeitet gerade (" + b + ") – es wird gewartet, bis er fertig ist …")
+		done, fails := false, 0
+		for end := time.Now().Add(15 * time.Minute); time.Now().Before(end); {
+			time.Sleep(5 * time.Second)
+			b, up := recvBusy()
+			if !up {
+				if fails++; fails >= 2 {
+					return true // zweimal keine Antwort: wohl beendet, Port wird frei
+				}
+				continue
+			}
+			fails = 0
+			if b == "" {
+				done = true
+				break
+			}
+		}
+		if !done {
+			fmt.Println("Der Empfänger arbeitet seit 15 Minuten – er wird jetzt trotzdem beendet (die Arbeit wird danach fortgesetzt).")
+		}
+	}
 	if p := st.Data.Job.Phase; p == "scan" || p == "convert" {
-		fmt.Println("Die ältere Version wandelt gerade um – bitte dort erst „Anhalten“ klicken.")
+		fmt.Println(tr("Die ältere Version wandelt gerade um – bitte dort erst „Anhalten“ klicken.", "The older version is converting right now – please click “Pause” there first."))
 		return false
 	}
 	req, _ := http.NewRequest(http.MethodPost, "http://"+addr+"/api/quit", nil)
@@ -643,4 +707,17 @@ func dirExists(p string) bool {
 	}
 	st, err := os.Stat(p)
 	return err == nil && st.IsDir()
+}
+
+// inside: liegt p im Ordner dir (oder ist es dir)? Groß-/Kleinschreibung egal, ganze Ordnernamen
+// („D:\CoBiS-Daten“ liegt nicht in „D:\CoBiS“).
+func inside(p, dir string) bool {
+	p, dir = strings.ToLower(filepath.Clean(p)), strings.ToLower(filepath.Clean(dir))
+	if p == dir {
+		return true
+	}
+	if !strings.HasSuffix(dir, string(filepath.Separator)) {
+		dir += string(filepath.Separator)
+	}
+	return strings.HasPrefix(p, dir)
 }

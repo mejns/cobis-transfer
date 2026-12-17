@@ -22,6 +22,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -244,6 +245,24 @@ func diskOK(p string) (string, bool) {
 
 func (r *Receiver) scanOnce() (more bool) { return r.scan(false) }
 
+var scanQueued atomic.Bool
+
+var listFails int // Durchläufe in Folge, in denen die Cloud nicht vollständig lesbar war (unter scanMu)
+
+// requestScan: Durchlauf anstoßen (nach einer Entscheidung o. Ä.) – höchstens einer wartet, statt
+// dass jede Entscheidung einen eigenen vollen Durchlauf in die Schlange stellt (ab 0.9.23).
+func (r *Receiver) requestScan() {
+	if !scanQueued.CompareAndSwap(false, true) {
+		return
+	}
+	go func() {
+		scanMu.Lock() // bis der laufende Durchlauf fertig ist
+		scanQueued.Store(false)
+		scanMu.Unlock()
+		r.scanOnce()
+	}()
+}
+
 // scan: ein Durchlauf. force: Sperre übernehmen (Knopf „Hier übernehmen“).
 func (r *Receiver) scan(force bool) (more bool) {
 	if observer {
@@ -284,6 +303,7 @@ func (r *Receiver) scan(force bool) (more bool) {
 			regLive = true
 		case errors.Is(err, errNotFound):
 			regMissing = true
+			reg = loadRegistryCache() // ein einzelnes 404 (z. B. während MOVE) darf „voll/erbt“ nicht verlieren
 		case errors.Is(err, errRegistryBroken):
 			regMissing = true // wird vom aktiven Rechner neu geschrieben (aus dem letzten Stand)
 			reg = loadRegistryCache()
@@ -401,11 +421,16 @@ func (r *Receiver) scan(force bool) (more bool) {
 
 	sessions, err := r.fetchSessions(ctx, rm)
 	if err != nil {
+		listFails++
+		if listFails == 3 { // dauerhaft: in den Verlauf, nicht nur in die Statuszeile
+			r.event("fehler", "Cloud lässt sich seit 3 Durchläufen nicht vollständig lesen – es wird nichts geladen oder gesichert: "+err.Error())
+		}
 		r.setInbox("Fehler: " + err.Error())
 		more = r.reconcile(lines, formers)
 		r.updateSingles(lines)
 		return more
 	}
+	listFails = 0
 	switch {
 	case !lines[0].ok && !lines[1].ok:
 		r.setInbox("verbunden – wartet auf eine Platte")
@@ -461,6 +486,13 @@ func (r *Receiver) updateRegistry(ctx context.Context, rm Remote, cfg RecvConfig
 	defer recvCfgMu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, time.Minute) // Einstellungen nie lange blockieren
 	defer cancel()
+	if !live { // neu anlegen nur, wenn sie auch jetzt (unter der Sperre) noch fehlt (ab 0.9.23)
+		if _, err := fetchRegistry(ctx, rm); err == nil {
+			live = true
+		} else if !errors.Is(err, errNotFound) && !errors.Is(err, errRegistryBroken) {
+			return reg
+		}
+	}
 	if live {
 		fresh, err := fetchRegistry(ctx, rm)
 		if err != nil {
