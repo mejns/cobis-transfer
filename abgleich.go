@@ -7,7 +7,9 @@ package main
 // Schritt 7 (Anzeige): Zählung „nur auf Platte X“ mit dem Alter der ältesten Einzelkopie.
 
 import (
+	"encoding/binary"
 	"fmt"
+	"io"
 	"math/rand"
 	"os"
 	"path/filepath"
@@ -248,7 +250,9 @@ func (r *Receiver) sampleCheck(l *archLine, n int) {
 		p := l.abs(it.e.rel)
 		if _, err := os.Stat(p); err != nil || !sumMatches(p, it.e.sha) {
 			bad++
-			r.event("fehler", fmt.Sprintf("Stichprobe %s: %s fehlt oder ist beschädigt – bitte die Platte prüfen", l.name(), it.e.rel))
+			// genaue Diagnose (ab 0.9.24): fehlt / leer / anderer Inhalt, und ob der Ton selbst
+			// noch heil ist – unterscheidet echten Schaden von einer falsch gespeicherten Prüfsumme
+			r.event("fehler", fmt.Sprintf("Stichprobe: %s auf %s – %s", it.e.rel, l.name(), diagnoseSample(p, it.e.sha)))
 		}
 	}
 	if bad == 0 {
@@ -456,4 +460,49 @@ func markDiskCheck(l *archLine) {
 	}
 	os.MkdirAll(filepath.Dir(diskCheckMark(l.meta.PlattenID)), 0o755)
 	os.WriteFile(diskCheckMark(l.meta.PlattenID), []byte(time.Now().Format(time.RFC3339)), 0o644)
+}
+
+// diagnoseSample: was genau mit einer Datei nicht stimmt, die bei der Stichprobe durchfiel.
+func diagnoseSample(p, want string) string {
+	st, err := os.Stat(p)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "fehlt auf der Platte (verschoben oder umbenannt?) – wird bei der nächsten vollständigen Prüfung (beim Anschließen, höchstens einmal täglich) aus der Liste genommen und dann von der anderen Platte geholt, sofern sie dort liegt"
+		}
+		return "nicht lesbar (" + err.Error() + ") – bitte die Platte prüfen"
+	}
+	if st.Size() == 0 {
+		return "ist leer (0 Byte) – beschädigt, bitte die Platte prüfen"
+	}
+	short := func(h string) string {
+		if len(h) > 12 {
+			return h[:12]
+		}
+		return h
+	}
+	_, got, err := hashFile(p)
+	if err != nil {
+		return "nicht lesbar (" + err.Error() + ") – bitte die Platte prüfen"
+	}
+	head, isFlac := "", false
+	if f, err := os.Open(p); err == nil {
+		hdr := make([]byte, 42)
+		if _, err := io.ReadFull(f, hdr); err == nil && string(hdr[:4]) == "fLaC" && hdr[4]&0x7f == 0 {
+			isFlac = true
+			si := hdr[8:]
+			n := (uint64(si[13]&0x0f) << 32) | uint64(binary.BigEndian.Uint32(si[14:18]))
+			head = fmt.Sprintf(", Kopf: Block %d/%d, %d Samples", binary.BigEndian.Uint16(si[0:2]), binary.BigEndian.Uint16(si[2:4]), n)
+		} else {
+			head = ", Kopf: keine FLAC-Kennung"
+		}
+		f.Close()
+	}
+	sums := fmt.Sprintf("Prüfsumme Platte %s…, erwartet %s…", short(got), short(want))
+	if !isFlac { // z. B. defektes WAV-Original: Ton hier nicht prüfbar
+		return fmt.Sprintf("vorhanden (%s), aber Inhalt weicht von der Prüfsumme ab (keine FLAC-Datei, Ton nicht prüfbar); %s – bitte die Platte prüfen", human(st.Size()), sums)
+	}
+	if err := VerifyFlac(p, nil); err != nil {
+		return fmt.Sprintf("vorhanden (%s), aber Ton beschädigt (%v); %s%s – bitte die Platte prüfen", human(st.Size()), err, sums, head)
+	}
+	return fmt.Sprintf("vorhanden (%s), Ton vollständig und unbeschädigt, aber die Datei entspricht nicht der eingetragenen Fassung (Kopf/Metadaten geändert oder andere Fassung; %s%s)", human(st.Size()), sums, head)
 }
