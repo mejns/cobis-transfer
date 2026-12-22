@@ -462,8 +462,25 @@ func (j *Job) Start(source string, cfg Config) error {
 		return fmt.Errorf(tr("die externe Festplatte wurde nicht gefunden (%s). Bitte anschließen oder unter „Einstellungen“ neu auswählen", "the external hard drive was not found (%s). Please connect it or choose it again under “Settings”"), cfg.TargetDir)
 	}
 	st, err := os.Stat(source)
+	if err != nil { // Karte kurz beschäftigt/neu eingebunden: einmal kurz warten und noch einmal
+		time.Sleep(time.Second)
+		st, err = os.Stat(source)
+	}
 	if err != nil || !st.IsDir() {
-		return fmt.Errorf(tr("Ordner nicht gefunden: %s", "folder not found: %s"), source)
+		// Grund nennen (ab 0.9.25): fehlt / kein Zugriff / kein Ordner – sonst lässt sich aus der
+		// Ferne nicht klären, ob die Karte weg war oder macOS den Zugriff sperrt
+		logf("Start: Quelle %q: %v", source, err)
+		switch {
+		case err == nil:
+			return fmt.Errorf(tr("„%s“ ist kein Ordner – bitte die Karte bzw. den Ordner wählen", "“%s” is not a folder – please choose the card or folder"), source)
+		case os.IsPermission(err):
+			return fmt.Errorf(tr("kein Zugriff auf „%s“ (%v). Auf dem Mac: Systemeinstellungen → Datenschutz & Sicherheit → Festplattenvollzugriff → CoBiS-Sender einschalten, dann den Sender neu öffnen",
+				"no access to “%s” (%v). On a Mac: System Settings → Privacy & Security → Full Disk Access → turn on CoBiS-Sender, then reopen the sender"), source, err)
+		case os.IsNotExist(err):
+			return fmt.Errorf(tr("Ordner nicht gefunden: „%s“ – ist die Karte noch eingesteckt? Bitte „Karte wählen …“ noch einmal klicken", "folder not found: “%s” – is the card still inserted? Please click “Choose card …” again"), source)
+		default:
+			return fmt.Errorf(tr("Ordner nicht lesbar: „%s“ (%v)", "folder not readable: “%s” (%v)"), source, err)
+		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	j.mu.Lock()

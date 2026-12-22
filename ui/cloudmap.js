@@ -181,17 +181,33 @@ function start(cv, opts){
 
   // ---- Daten von außen ----
   // k: Antwort von /api/cloudmap
+  // Tempo für die Animation: bis ~2 MB/s wie bisher, darüber stark gedämpft (12 MB/s ≈ 4,5)
+  let cntAt=0;
+  function upEff(mb){ return mb<=2 ? mb : 2+1.4*Math.log2(1+(mb-2)/4); }
   function update(k){
     if(!k) return;
     if (k.eigene) eigene=new Set(k.eigene);
     staleAt=""; if (k.alt && k.zeit){ const d=new Date(k.zeit); if(!isNaN(d)) staleAt=d.toLocaleString(EN?"en-GB":"de-DE",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"}); }
     if (k.quota>0) quota=k.quota;
     const seen=new Set();
+    // neue Cloud-Zählung (alle 5 min)? Dann ALLE Stationen übernehmen (der Download-Abzug wird
+    // anteilig geschätzt und muss korrigiert werden); dazwischen weiter hochrechnen. Hängt die
+    // Zählung, spätestens nach 7 min zurück auf den Zählwert (22.12.)
+    const now=Date.now(), fresh=(k.stationen||[]).some(x=>{ const c0=String(x.station||""); if(!c0) return false; const s0=stByCode(c0); return !s0 || s0.cnt!==(x.bytes||0); }) || now-cntAt>7*60e3;
+    if (fresh) cntAt=now;
     for(const x of (k.stationen||[])){ const c=String(x.station||""); if(!c) continue; seen.add(c);
       const s=stByCode(c)||extraStation(c); s.unk = x.hoch_mb_s>0 && x.hoch_mb_s<0.002;   // alter Sender: lädt, Tempo unbekannt (Merkwert 0,001)
-      s.up = s.unk ? 1.2 : x.hoch_mb_s>0 ? Math.min(x.hoch_mb_s,100) : 0; s.tgt=(x.bytes||0)/1e9;
+      s.up = s.unk ? 1.2 : x.hoch_mb_s>0 ? Math.min(x.hoch_mb_s,100) : 0;
+      // Cloud-Zählung kommt nur alle 5 min: nur eine NEUE Zählung übernehmen, dazwischen weiter
+      // hochrechnen – sonst springt die Anzeige bei jeder Abfrage zurück (22.12.)
+      // Sender, eigene Station: Hochrechnung aus dem eigenen Tempo behalten – nur eine wirklich neue
+      // Zählung (> 0) übernehmen, nie den 7-min-Rückfall (sonst springt sie beim Hochladen zurück)
+      const cnt=(x.bytes||0), own=SENDER&&eigene.has(c);
+      if(s.cnt===undefined) s.tgt=cnt/1e9;
+      else if(fresh && (!own || !s.up || (cnt>0 && s.cnt!==cnt))) s.tgt=cnt/1e9;   // lädt die eigene Station nicht (mehr), gilt die Zählung
+      if(s.cnt===undefined || fresh) s.cnt=cnt;
       if(s.first===undefined){ s.first=true; s.gb=s.tgt; } }
-    for(const s of ST) if(!seen.has(s.c)){ s.up=0; s.unk=false; s.tgt=0; }
+    for(const s of ST) if(!seen.has(s.c)){ s.up=0; s.unk=false; s.tgt=0; s.cnt=0; }
     if (k.ort && k.ort.name) RECV.ort=k.ort.name;
     RECV.on=!!k.laedt; RECV.mb=k.laden_mb_s>0?Math.min(k.laden_mb_s,200):0; RECV.known=RECV.mb>0;
     if(RECV.on && !RECV.mb) RECV.mbAnim=2; else RECV.mbAnim=RECV.mb;
@@ -238,7 +254,7 @@ function start(cv, opts){
       // echte Werte: Hochgeladenes kommt dazu, Heruntergeladenes geht anteilig ab; die Zählung der
       // Cloud (alle 5 min) zieht die Werte sanft nach
       const tot=ST.reduce((a,s)=>a+s.tgt,0)||1;
-      for(const s of ST){ if(s.up>0) s.tgt+=s.up*dt/1000;
+      for(const s of ST){ if(s.up>0) s.tgt=Math.min(quota>0?quota/1e9:1e6, s.tgt+s.up*dt/1000);
         if(RECV.on && RECV.mb>0) s.tgt=Math.max(0, s.tgt-RECV.mb*dt/1000*s.tgt/tot);
         s.gb+=(s.tgt-s.gb)*Math.min(1,dt*0.5); if(s.gb<1e-4) s.gb=0; }
     }
@@ -271,11 +287,12 @@ function start(cv, opts){
       if (ownAct) ownT=T;   // 45 s Nachlauf: kurze Pausen blenden nicht aus
       const tg = !SENDER || T-ownT<45 ? 1 : 0; RV += (tg-RV)*Math.min(1,dt*1.5); if(Math.abs(tg-RV)<0.002) RV=tg; GA=RV; }
     for(const s of ST){ if(s.nopos||!s.on||!s.up) continue; if(SENDER && RV<0.3){ s.acc=0; continue; }
-      s.acc=Math.min(40,s.acc+dt*s.up*1.6);   // deutlich weniger Striche (11.12.)
+      const ue=upEff(s.up);   // schnelle Leitungen gedämpft (22.12.: 12 MB/s war viel zu hektisch)
+      s.acc=Math.min(40,s.acc+dt*ue*1.6);   // deutlich weniger Striche (11.12.)
       while(s.acc>=1){ s.acc-=1;
         if(!s.th) s.th=Array.from({length:7},()=>({ang:rnd()*6.283, rr:0.35+Math.sqrt(rnd())*0.6, sp:(rnd()-.5)*0.25, bend:(rnd()-.5)*0.7, wph:rnd()*6.283, wsp:0.35+rnd()*0.5}));
         const th=s.th[Math.floor(rnd()*s.th.length)];
-        const f={k:"up", st:s, da:0, th, bo:0,   /* genau auf dem Faden */ t:0, v:(0.10+s.up*0.09)*(0.65+rnd()*0.7), h:s.h, mb:s.up};
+        const f={k:"up", st:s, da:0, th, bo:0,   /* genau auf dem Faden */ t:0, v:(0.10+Math.min(ue,3)*0.09)*(0.65+rnd()*0.7), h:s.h, mb:s.up};   // Fluggeschwindigkeit gedeckelt, mehr Tempo = mehr Striche
         if (FL.length < (Q.lvl>=2 ? 900 : 2500)) FL.push(f); } }   // Notbremse bei extrem vielen Strömen
     if (on && GA>0.3){ RECV.acc=Math.min(20,(RECV.acc||0)+dt*RECV.mbAnim*1.0*RATE);
       while(RECV.acc>=1 && DP.length){ RECV.acc-=1;

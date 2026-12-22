@@ -15,7 +15,8 @@ import (
 var stationInName = regexp.MustCompile(`(?i)(?:^|[-_ ])(S\d{1,3})(?:$|[-_ ])`)
 
 func apiPreview(w http.ResponseWriter, r *http.Request) {
-	src := normalizeSource(filepath.Clean(r.URL.Query().Get("path")))
+	src := normalizeSource(cleanSourcePath(r.URL.Query().Get("path"))) // wie beim Start (gleicher Pfad)
+	logf("Vorschau: gewählt %q → %q", r.URL.Query().Get("path"), src)
 	wavs, others, err := scanSource(src)
 	if err != nil {
 		errJSON(w, err)

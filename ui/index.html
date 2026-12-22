@@ -343,7 +343,7 @@ async function preview(p){
   } catch(e){ $("srcInfo").textContent = e.message; }
 }
 const esc2 = s => String(s??"").replace(/[&<>]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
-function choose(){ const p = $("mPath").value.trim(); if (!p) return; setChosen(modalFor, p); closeModal(); }
+function choose(){ const p = $("mPath").value; if (!p.trim()) return;   /* nicht kürzen: Kartenname kann auf Leerzeichen enden */ setChosen(modalFor, p); closeModal(); }
 async function nativePick(title, start){
   // Öffnet das normale Auswahlfenster des Betriebssystems. null = nicht verfügbar → Ersatz-Dialog.
   try { const d = await api("/api/pickdir", {Title:title, Start:start||""}); return d.path; } catch(e){ return null; }

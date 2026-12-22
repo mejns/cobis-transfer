@@ -82,3 +82,22 @@ func TestOnlyRecorderLogs(t *testing.T) {
 		t.Fatalf("Protokolle: %v", got)
 	}
 }
+
+func TestCleanSourcePathTrailingSpace(t *testing.T) {
+	d := t.TempDir()
+	card := filepath.Join(d, "SMMK6-S1 ") // Kartenname endet auf Leerzeichen
+	os.MkdirAll(card, 0o755)
+	if got := cleanSourcePath(card); got != card {
+		t.Fatalf("Leerzeichen am Ende verloren: %q", got)
+	}
+	os.MkdirAll(filepath.Join(d, "x"), 0o755)
+	if got := cleanSourcePath(" " + filepath.Join(d, "x") + "\n"); got != filepath.Join(d, "x") {
+		t.Fatalf("Leerraum nicht entfernt: %q", got)
+	}
+	if got := cleanSourcePath("   "); got != "" {
+		t.Fatalf("leer: %q", got)
+	}
+	if got := cleanSourcePath(`"` + card + `"`); got != card {
+		t.Fatalf("Anführungszeichen: %q", got)
+	}
+}

@@ -19,7 +19,7 @@ import (
 	"time"
 )
 
-const appVersion = "0.9.24"
+const appVersion = "0.9.25"
 const (
 	portHelper   = 47831
 	portReceiver = 47832
@@ -465,7 +465,12 @@ func apiStart(w http.ResponseWriter, r *http.Request) {
 		errJSON(w, err)
 		return
 	}
-	src := normalizeSource(filepath.Clean(strings.Trim(strings.TrimSpace(req.Source), `"`)))
+	src := normalizeSource(cleanSourcePath(req.Source))
+	logf("Start: gewählt %q → %q", req.Source, src)
+	if src == "" {
+		errJSON(w, fmt.Errorf("%s", tr("bitte zuerst die Karte bzw. den Ordner mit den Aufnahmen wählen", "please choose the card or folder with the recordings first")))
+		return
+	}
 	cfg := loadConfig()
 	if cfg.multi() {
 		// Station: ausdrücklich gewählt → begonnene Übertragung dieser Karte → Kürzel im Dateinamen
@@ -498,7 +503,8 @@ func apiStart(w http.ResponseWriter, r *http.Request) {
 	}
 	if tgt, err := filepath.Abs(cfg.TargetDir); err == nil {
 		if s, err := filepath.Abs(src); err == nil && inside(tgt, s) {
-			errJSON(w, fmt.Errorf("%s", tr("der Zielordner darf nicht auf der Speicherkarte liegen", "the target folder must not be on the memory card")))
+			errJSON(w, fmt.Errorf(tr("der Zielordner „%s“ (unter „Einstellungen“) liegt in dem gewählten Ordner „%s“ – bitte einen anderen Ordner mit den Aufnahmen wählen oder den Zielordner ändern",
+				"the target folder “%s” (see “Settings”) is inside the chosen folder “%s” – please choose a different folder with the recordings or change the target folder"), tgt, s))
 			return
 		}
 	}
@@ -720,4 +726,28 @@ func inside(p, dir string) bool {
 		dir += string(filepath.Separator)
 	}
 	return strings.HasPrefix(p, dir)
+}
+
+// cleanSourcePath: gewählten Pfad aufbereiten. Leerzeichen am Ende nur entfernen, wenn es den
+// Pfad MIT ihnen nicht gibt – Kartennamen können auf ein Leerzeichen enden (z. B. exFAT-Label
+// „SMMK6-S1 “); die Vorschau benutzte den Pfad unverändert, der Start kürzte ihn → „Ordner nicht
+// gefunden“ (Greifswalder Oie, 19.–22.12.2026; ab 0.9.25).
+func cleanSourcePath(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	if c := filepath.Clean(strings.Trim(raw, `"`)); c != "." {
+		if _, err := os.Stat(c); err == nil {
+			return c
+		}
+	}
+	raw0 := filepath.Clean(strings.Trim(raw, `"`))
+	c := filepath.Clean(strings.Trim(strings.TrimSpace(raw), `"`))
+	if c == "." {
+		return ""
+	}
+	if _, err := os.Stat(c); err != nil && raw0 != "." && strings.TrimSpace(raw0) != "" {
+		return raw0 // keiner existiert gerade (Karte kurz weg): ungekürzt lassen, der Start versucht es noch einmal
+	}
+	return c
 }

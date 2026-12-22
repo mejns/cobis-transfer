@@ -32,7 +32,7 @@ func pickDir(title, start string) (string, error) {
 		}
 		return "", err
 	}
-	return strings.TrimRight(strings.TrimSpace(string(out)), "/"), nil
+	return strings.TrimRight(strings.TrimRight(string(out), "\r\n"), "/"), nil // Leerzeichen am Namensende bleiben (Kartenname)
 }
 
 func has(name string) bool { _, err := exec.LookPath(name); return err == nil }
