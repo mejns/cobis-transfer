@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	mrand "math/rand"
 	"os"
 	"path/filepath"
 	"sort"
@@ -157,6 +158,9 @@ func parseLedgerTSV(b []byte, into map[string]ledgerEntry) {
 			e.zeit = p[3]
 		}
 		into[p[0]] = e
+	}
+	if err := sc.Err(); err != nil {
+		logf("Sicherungsliste: Rest nicht lesbar (%v)", err)
 	}
 }
 
@@ -365,7 +369,10 @@ func backfillDiskLedger(diskPath string, m *diskMeta, progress func(string)) err
 			}
 		}
 		for f, e := range entries {
-			if x, ok := have[f]; ok && x.sha == e.sha {
+			// Vorhandene Einträge der Platte haben Vorrang: das lokale Ledger dieses Rechners
+			// kann älter sein (Neu-Umwandlung, Reparatur, „überschreiben“ an einem anderen
+			// Rechner) – früher wurden sie hier ersetzt (ab 0.9.26 nicht mehr).
+			if _, ok := have[f]; ok {
 				continue
 			}
 			decID := k + "|" + f
@@ -424,6 +431,21 @@ func (r *Receiver) prepareDisks(cfg RecvConfig, ok *[2]bool, msg *[2]string, reg
 		if rd := reg.bySerial(d.id); rd != nil {
 			knownID = rd.PlattenID
 		}
+		// Kennungsdatei fehlt, obwohl die Cloud diese Seriennummer als Platte kennt: das ist
+		// entweder die echte Platte (_CoBiS gelöscht) oder eine andere Platte mit gleicher
+		// Seriennummer (Fabrik-Image, Klon). Nur übernehmen, wenn ihre Dateien laut Cloud-Spiegel
+		// wirklich darauf liegen – sonst bekäme eine fremde Platte die Identität (ab 0.9.26).
+		if knownID != "" {
+			if _, err := readDiskMeta(d.path); os.IsNotExist(err) {
+				if why := mirrorPlausible(knownID, d.path); why != "" {
+					ok[i], msg[i] = false, why
+					if mirrorKnown(knownID) { // „Prüfung steht noch aus“ ist ein normaler Zwischenschritt
+						r.warnOnce(fmt.Sprintf("metaneu%d", i+1), fmt.Sprintf("Platte %d: %s", i+1, why))
+					}
+					continue
+				}
+			}
+		}
 		m, created, err := ensureDiskMeta(d.path, d.id, i+1, knownID)
 		if err == nil && created {
 			if rd := reg.bySerial(d.id); rd != nil && rd.Vorgaenger != "" {
@@ -466,6 +488,56 @@ func (r *Receiver) prepareDisks(cfg RecvConfig, ok *[2]bool, msg *[2]string, reg
 	return metas
 }
 
+func mirrorKnown(pid string) bool {
+	mirrorMu.Lock()
+	defer mirrorMu.Unlock()
+	_, ok := mirrorCache[pid]
+	return ok
+}
+
+// mirrorPlausible: liegen Dateien laut Cloud-Spiegel der Platte pid unter diskPath? "" = ja
+// (oder die Platte hatte noch nichts), sonst der Grund für die Ablehnung.
+func mirrorPlausible(pid, diskPath string) string {
+	mirrorMu.Lock()
+	cache, known := mirrorCache[pid]
+	var rels []string
+	for _, mf := range cache {
+		for _, e := range mf.entries {
+			if e.rel != "" {
+				rels = append(rels, e.rel)
+			}
+			if len(rels) >= 400 {
+				break
+			}
+		}
+		if len(rels) >= 400 {
+			break
+		}
+	}
+	mirrorMu.Unlock()
+	if !known {
+		return "Kennungsdatei fehlt – Prüfung gegen die Sicherungsliste in der Cloud steht noch aus (Internet nötig), bis dahin wird nichts gesichert"
+	}
+	if len(rels) == 0 {
+		return ""
+	}
+	mrand.Shuffle(len(rels), func(a, b int) { rels[a], rels[b] = rels[b], rels[a] })
+	if len(rels) > 20 {
+		rels = rels[:20]
+	}
+	found := 0
+	for _, rel := range rels {
+		if _, err := os.Stat(filepath.Join(diskPath, filepath.FromSlash(rel))); err == nil {
+			found++
+		}
+	}
+	if found*10 >= len(rels)*8 {
+		return ""
+	}
+	logf("Plattenprüfung %s: nur %d von %d Stichproben-Dateien gefunden", diskPath, found, len(rels))
+	return "diese Platte hat dieselbe Seriennummer wie die bisherige, aber keine Kennungsdatei, und deren Dateien liegen nicht darauf – vermutlich eine andere Platte (gleiche Werksnummer?). Nichts gesichert. Bitte die richtige Platte anschließen oder Jonas Bescheid geben"
+}
+
 func backfillMark(pid string) string {
 	return filepath.Join(appDir, "gesichert", ".uebernommen_"+safeName(pid))
 }
@@ -493,6 +565,14 @@ func (r *Receiver) warnOnce(id, text string) {
 // (Fehlt sie oder ist sie kaputt, wird sie beim Aktivwerden angelegt bzw. repariert.)
 func metaFits(path, serial string, linie int, reg *registry) bool {
 	m, err := readDiskMeta(path)
+	if os.IsNotExist(err) { // keine Kennung, aber die Cloud kennt die Platte: erst prüfen (prepareDisks)
+		// nur bei geladenem Spiegel ablehnen – sonst bliebe der Rechner passiv und der Spiegel
+		// würde nie geladen; prepareDisks schreibt bis zur Prüfung ohnehin nichts
+		if rd := reg.bySerial(serial); rd != nil && rd.PlattenID != "" && mirrorKnown(rd.PlattenID) && mirrorPlausible(rd.PlattenID, path) != "" {
+			return false
+		}
+		return true
+	}
 	if err != nil {
 		return true
 	}

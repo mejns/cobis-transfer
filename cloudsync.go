@@ -28,6 +28,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -306,6 +307,7 @@ func (r *Receiver) downloadAudio(ctx context.Context, rm Remote, cs *cloudSessio
 	ch := make(chan FileEntry)
 	var wg sync.WaitGroup
 	var stop sync.Once
+	var okCount atomic.Int64
 	done := make(chan struct{})
 	for w := 0; w < 2; w++ { // Hetzner: max. 10 Verbindungen je Box
 		wg.Add(1)
@@ -321,6 +323,9 @@ func (r *Receiver) downloadAudio(ctx context.Context, rm Remote, cs *cloudSessio
 					continue
 				}
 				err := r.fetchAudio(ctx, rm, cs, si, e, target)
+				if err == nil {
+					okCount.Add(1)
+				}
 				if err == nil && securedOnDisk(lines, cs.key, e.Flac, e.SHA256, e.Bytes, time.Time{}) != nil {
 					badMu.Lock()
 					delete(badDown, cs.key+"|"+e.Flac) // gesichert (auch ohne Laden): nicht mehr zählen
@@ -329,7 +334,13 @@ func (r *Receiver) downloadAudio(ctx context.Context, rm Remote, cs *cloudSessio
 				if err != nil {
 					logf("Download %s: %v", e.Flac, err)
 					if errors.Is(err, errFileBad) && target.isOK() {
-						r.noteBadDownload(cs.key, e.Flac, err)
+						// Platte inzwischen weg oder nicht mehr ansprechbar: Plattenfehler, kein
+						// Dateifehler – nicht als „Prüfsummenfehler“ zählen (ab 0.9.26)
+						if !target.still() {
+							r.lost(target)
+						} else {
+							r.noteBadDownload(cs.key, e.Flac, err)
+						}
 					}
 				}
 			}
@@ -349,6 +360,11 @@ feed:
 	}
 	close(ch)
 	wg.Wait()
+	// Nur gleich weitermachen, wenn diese Runde etwas gesichert hat – sonst bei dauerhaft
+	// scheiternden Downloads (5xx, Verbindungslimit) kein Vollumlauf im 2-s-Takt (ab 0.9.26)
+	if more && okCount.Load() == 0 && ctx.Err() == nil {
+		more = false
+	}
 	return more
 }
 

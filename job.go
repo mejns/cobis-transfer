@@ -834,12 +834,29 @@ func (j *Job) run(ctx context.Context, src string, cfg Config) error {
 		return err
 	}
 	defer stateF.Close()
+	// Endet die Datei mit einer abgebrochenen Zeile (Stromausfall beim Anhängen), würde der
+	// nächste Eintrag an sie angeklebt und beim Lesen mit verworfen (ab 0.9.26)
+	if fi, err := stateF.Stat(); err == nil && fi.Size() > 0 {
+		if rf, err := os.Open(statePath); err == nil {
+			last := make([]byte, 1)
+			if _, err := rf.ReadAt(last, fi.Size()-1); err == nil && last[0] != '\n' {
+				stateF.Write([]byte{'\n'})
+			}
+			rf.Close()
+		}
+	}
 	var stateMu sync.Mutex
+	var stateErr error
 	record := func(e FileEntry) {
 		b, _ := json.Marshal(e)
 		stateMu.Lock()
-		stateF.Write(append(b, '\n'))
-		stateF.Sync()
+		_, err := stateF.Write(append(b, '\n'))
+		if err == nil {
+			err = stateF.Sync()
+		}
+		if err != nil && stateErr == nil {
+			stateErr = err
+		}
 		stateMu.Unlock()
 	}
 
@@ -859,6 +876,12 @@ func (j *Job) run(ctx context.Context, src string, cfg Config) error {
 	var roomErr error
 loop:
 	for _, f := range todo {
+		stateMu.Lock()
+		bad := stateErr != nil
+		stateMu.Unlock()
+		if bad { // Protokoll nicht schreibbar: nicht stundenlang weiter umwandeln
+			break loop
+		}
 		if useCloud {
 			if err := j.waitForRoom(ctx, filepath.Dir(sessionDir), sessionDir); err != nil {
 				if ctx.Err() == nil {
@@ -878,6 +901,9 @@ loop:
 	if roomErr != nil {
 		return roomErr
 	}
+	if stateErr != nil {
+		return fmt.Errorf(tr("Protokoll der Umwandlung kann nicht geschrieben werden (Festplatte voll oder getrennt?): %v", "conversion log cannot be written (disk full or disconnected?): %v"), stateErr)
+	}
 
 	if ctx.Err() != nil {
 		j.set(func(s *JobStatus) {
@@ -890,6 +916,21 @@ loop:
 	// Abschluss: Manifest + Bericht.
 	all := loadState(statePath)
 	sm := summarizeState(all)
+	// Fehlerzahl über die Aufnahmen dieser Karte: eine Aufnahme ganz ohne Eintrag (verlorene
+	// Protokollzeile) ist ein Fehler, ein alter Fehlereintrag unter anderem Pfad nicht (ab 0.9.26)
+	nFehler, nOhne := 0, 0
+	for _, w := range wavs {
+		if e, ok := all[w.Rel]; !ok || e.Status == "fehler" {
+			nFehler++
+			if !ok {
+				nOhne++
+			}
+		}
+	}
+	if nOhne > 0 {
+		j.note(fmt.Sprintf(tr("%d Aufnahme(n) ohne Eintrag im Protokoll der Umwandlung (z. B. nach Stromausfall) – bitte die Karte noch einmal wählen und starten.",
+			"%d recording(s) without an entry in the conversion log (e.g. after a power cut) – please select the card again and start."), nOhne))
+	}
 	if sm.Mitte >= 3 { // Häufung: dem Helfer direkt sagen
 		j.note(fmt.Sprintf(tr("%d Aufnahmen mitten im Zeitraum waren nicht sauber abgeschlossen – liegen nicht mehrere Karten in diesem Ordner, bitte Akkus und Kontakte des Rekorders prüfen (Strom unterbrochen?).",
 			"%d recordings in the middle of the period were not closed properly – unless this folder holds several cards, please check the recorder's batteries and contacts (power interrupted?)."), sm.Mitte))
@@ -916,8 +957,8 @@ loop:
 		if s.Transfer {
 			s.Message = tr("Fertig! Alle Aufnahmen sind umgewandelt und zu CoBiS hochgeladen.", "Done! All recordings are converted and uploaded to CoBiS.")
 		}
-		s.Errors = sm.Fehler // maßgeblich ist die Dateiliste (nach Fortsetzen nicht doppelt)
-		if s.Errors > 0 {    // nicht „alle“: Dateien mit Fehler fehlen bei CoBiS
+		s.Errors = nFehler // maßgeblich sind die Aufnahmen der Karte (nach Fortsetzen nicht doppelt)
+		if s.Errors > 0 {  // nicht „alle“: Dateien mit Fehler fehlen bei CoBiS
 			s.Message = fmt.Sprintf(tr("Fertig – aber %d Datei(en) konnten nicht umgewandelt werden (siehe Hinweise). Bitte die Karte noch nicht formatieren: Karte noch einmal wählen und starten, dann werden diese Dateien erneut versucht. Klappt es wieder nicht, CoBiS Bescheid geben.",
 				"Done – but %d file(s) could not be converted (see notes). Please do not format the card yet: select the card again and start, these files will be retried. If it fails again, let CoBiS know."), s.Errors)
 		}
@@ -1094,6 +1135,9 @@ func loadState(p string) map[string]FileEntry {
 		if json.Unmarshal(sc.Bytes(), &e) == nil && e.Rel != "" {
 			m[e.Rel] = e // spätere Einträge überschreiben frühere
 		}
+	}
+	if err := sc.Err(); err != nil {
+		logf("%s: Rest nicht lesbar (%v)", filepath.Base(p), err)
 	}
 	return m
 }

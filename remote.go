@@ -109,9 +109,13 @@ func openRemote(a Access) (Remote, error) {
 		return d, nil
 	}
 	d := &davRemote{base: pu, user: a.User, pass: a.Pass, made: map[string]bool{},
-		hc: &http.Client{Timeout: 0, Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, ForceAttemptHTTP2: true,
-			DialContext: (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext, TLSHandshakeTimeout: 30 * time.Second,
-			ResponseHeaderTimeout: 2 * time.Minute, IdleConnTimeout: 90 * time.Second, MaxIdleConnsPerHost: 4, MaxConnsPerHost: 4}}}
+		hc: &http.Client{Timeout: 0,
+			// keinen Umleitungen folgen: Go machte aus PUT/MOVE/DELETE/MKCOL bei 301/302 ein GET,
+			// dessen 200 als Erfolg galt (ab 0.9.26) – 3xx wird jetzt als Fehler sichtbar
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+			Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, ForceAttemptHTTP2: true,
+				DialContext: (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext, TLSHandshakeTimeout: 30 * time.Second,
+				ResponseHeaderTimeout: 2 * time.Minute, IdleConnTimeout: 90 * time.Second, MaxIdleConnsPerHost: 4, MaxConnsPerHost: 4}}}
 	remotes[key] = d
 	return d, nil
 }
@@ -180,6 +184,15 @@ func (d *davRemote) do(ctx context.Context, method, u string, body io.Reader, si
 	resp, err := d.hc.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf(tr("Cloud nicht erreichbar: %w", "cloud not reachable: %w"), err)
+	}
+	// Ordner ohne „/“ am Ende: manche WebDAV-Server leiten auf dieselbe Adresse mit „/“ um.
+	// Genau diesen Fall einmal mit derselben Methode wiederholen (ohne Inhalt); alle anderen
+	// Umleitungen bleiben Fehler (ab 0.9.26)
+	if (resp.StatusCode == 301 || resp.StatusCode == 302 || resp.StatusCode == 307 || resp.StatusCode == 308) && body == nil {
+		if loc, lerr := resp.Location(); lerr == nil && loc.String() == strings.TrimSuffix(u, "/")+"/" && !strings.HasSuffix(u, "/") {
+			drain(resp)
+			return d.do(ctx, method, loc.String(), nil, -1, hdr)
+		}
 	}
 	if resp.StatusCode == 401 || resp.StatusCode == 403 {
 		resp.Body.Close()
@@ -283,6 +296,9 @@ func (d *davRemote) MkdirAll(ctx context.Context, rel string) error {
 			return err
 		}
 		drain(resp)
+		if resp.StatusCode == 409 || resp.StatusCode == 404 { // Elternordner inzwischen weg: Merker verwerfen
+			d.forgetDirs(path.Dir(cur))
+		}
 		// 201 angelegt, 405 existiert schon (manche Server: 301/409 bei vorhandenem Ordner)
 		if resp.StatusCode != 201 && resp.StatusCode != 405 && resp.StatusCode != 301 {
 			return fmt.Errorf(tr("Ordner %q kann in der Cloud nicht angelegt werden (HTTP %d)", "folder %q cannot be created in the cloud (HTTP %d)"), cur, resp.StatusCode)
@@ -292,6 +308,18 @@ func (d *davRemote) MkdirAll(ctx context.Context, rel string) error {
 		d.mu.Unlock()
 	}
 	return nil
+}
+
+// forgetTree: Merker für rel und alles darunter verwerfen (nach dem Löschen eines Ordners).
+func (d *davRemote) forgetTree(rel string) {
+	rel = strings.Trim(rel, "/")
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for k := range d.made {
+		if k == rel || strings.HasPrefix(k, rel+"/") {
+			delete(d.made, k)
+		}
+	}
 }
 
 // forgetDirs: Merker „Ordner schon angelegt“ für rel und alle Elternordner verwerfen.
@@ -414,6 +442,7 @@ func (d *davRemote) Delete(ctx context.Context, rel string) error {
 	}
 	drain(resp)
 	if resp.StatusCode == 404 || resp.StatusCode == 204 || resp.StatusCode == 200 || resp.StatusCode == 202 {
+		d.forgetTree(rel)
 		return nil
 	}
 	return fmt.Errorf(tr("Löschen von %s in der Cloud fehlgeschlagen (HTTP %d)", "deleting %s in the cloud failed (HTTP %d)"), path.Base(rel), resp.StatusCode)

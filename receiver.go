@@ -117,6 +117,7 @@ type Receiver struct {
 	synced    bool                // Stand aus der Cloud übernommen, seit dieser Rechner aktiv ist
 	formers   []string            // angeschlossene frühere Platten (nur Quelle)
 	evGen     int                 // zählt hoch, wenn der Verlauf zusammengeführt wurde
+	evRechner string              // Beobachter: Rechner, von dem der angezeigte Verlauf stammt (ab 0.9.26)
 	erbe      [2]string           // je Linie: Seriennummer der vollen Vorgängerin, deren Liste gilt
 	attached  [2]string           // Platten-ID der zuletzt angeschlossenen Platten (für die Stichprobe)
 }
@@ -460,6 +461,14 @@ func (r *Receiver) scan(force bool) (more bool) {
 	// Abgleich vor dem Zählen, damit die Anzeige gleich beide Kopien zeigt.
 	if r.reconcile(lines, formers) {
 		more = true
+	}
+	// Platte inzwischen abgezogen? Dann gilt sie für die Zählung als unbekannt (Runde
+	// „partial“) – sonst lieferte ihr Ledger leer und „beide Platten“ würde für alle
+	// Übertragungen zurückgenommen (ab 0.9.26).
+	for _, l := range lines {
+		if l.isOK() && !l.still() {
+			r.lost(l)
+		}
 	}
 	mine := lockStillMine(ctx, rm)
 	for _, cs := range sessions {

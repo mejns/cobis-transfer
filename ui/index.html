@@ -313,9 +313,12 @@ const escA = s => String(s??"").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;
 function setChosen(what, p){
   if (what === "target" || what === "transfer") $(what).value = p; else { source = p; $("srcPath").textContent = p; $("startBtn").disabled = true; $("srcInfo").innerHTML = T("Karte wird geprüft …", "Checking card …"); preview(p); }
 }
+let prevSeq = 0;
 async function preview(p){
+  const n = ++prevSeq;   // spätere Wahl gewinnt: langsame ältere Vorschau überschreibt nichts (ab 0.9.26)
   try {
     const d = await api("/api/preview?path="+encodeURIComponent(p));
+    if (n !== prevSeq) return;
     ["summaries","diags","configs","recorders","warnings"].forEach(k => d[k] = d[k] || []);
     let pre = "";
     if (d.source && d.source !== p) { source = d.source; $("srcPath").textContent = d.source;
@@ -340,7 +343,7 @@ async function preview(p){
     }
     $("srcInfo").innerHTML = pre + h; $("startBtn").disabled = !d.wavs || needStation;
     $("srcInfo").querySelectorAll("input[name=cardSt]").forEach(r => r.onchange = () => { cardStation = r.value; $("startBtn").disabled = false; });
-  } catch(e){ $("srcInfo").textContent = e.message; }
+  } catch(e){ if (n !== prevSeq) return; $("srcInfo").textContent = e.message; $("startBtn").disabled = true; }
 }
 const esc2 = s => String(s??"").replace(/[&<>]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
 function choose(){ const p = $("mPath").value; if (!p.trim()) return;   /* nicht kürzen: Kartenname kann auf Leerzeichen enden */ setChosen(modalFor, p); closeModal(); }

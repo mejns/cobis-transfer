@@ -56,8 +56,9 @@ type Karte struct {
 	Laedt     bool           `json:"laedt"`                // Empfänger lädt gerade herunter
 	DlMBs     float64        `json:"laden_mb_s,omitempty"` // Tempo dabei
 	Quota     int64          `json:"quota,omitempty"`
-	Eigene    []string       `json:"eigene,omitempty"` // nur Sender: eigene Station(en)
-	Alt       bool           `json:"alt,omitempty"`    // Stand älter als 10 min
+	Eigene    []string       `json:"eigene,omitempty"`   // nur Sender: eigene Station(en)
+	Alt       bool           `json:"alt,omitempty"`      // Stand älter als 10 min
+	Zaehlung  string         `json:"zaehlung,omitempty"` // Zeitpunkt der Cloud-Zählung (ab 0.9.26)
 }
 
 // normStation: „S05“ → „S5“ (Kürzel ohne führende Null).
@@ -235,6 +236,7 @@ func (r *Receiver) buildKarte(now time.Time) *Karte {
 	}
 	r.mu.Unlock()
 	if ci != nil {
+		k.Zaehlung = ci.Stand
 		for _, it := range ci.Items {
 			b := it.AudioB              // nur Tondaten: Verwaltungsdateien färben die Cloud nicht
 			if b == 0 && it.Audio > 0 { // Übersicht aus einer Version vor 0.9.15: Gesamtwert
@@ -272,6 +274,7 @@ func (r *Receiver) buildKarte(now time.Time) *Karte {
 				k.Laedt, k.DlMBs = fern.Laedt, fern.DlMBs
 			}
 			if ci == nil { // noch keine eigene Cloud-Übersicht: die des aktiven Rechners
+				k.Zaehlung = fern.Zaehlung
 				for _, s := range fern.Stationen {
 					get(s.Station).Bytes = s.Bytes
 				}

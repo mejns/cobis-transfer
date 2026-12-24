@@ -218,16 +218,50 @@ func writeJSON(p string, v any) error {
 		perm = 0o600 // Einstellungen mit Zugangsdaten: nur für den eigenen Benutzer (Mac/Linux)
 	}
 	os.Remove(tmp) // WriteFile setzt die Rechte nur beim Anlegen
-	if err := os.WriteFile(tmp, b, perm); err != nil {
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, perm)
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, p)
+	_, err = f.Write(b)
+	if err == nil {
+		err = f.Sync() // ab 0.9.26: nach Stromausfall keine leere Datei
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	// Windows: Umbenennen scheitert, solange ein Leser (Virenschutz, Statusabfrage) die Datei
+	// offen hält – einige Male kurz wiederholen statt den neuen Stand still zu verlieren
+	for i := 0; ; i++ {
+		err = os.Rename(tmp, p)
+		if err == nil || i >= 5 {
+			break
+		}
+		time.Sleep(time.Duration(50*(i+1)) * time.Millisecond)
+	}
+	if err != nil {
+		logf("Schreiben %s: %v", filepath.Base(p), err)
+		os.Remove(tmp)
+	}
+	return err
 }
 
 func loadSessions() map[string]Session {
 	m := map[string]Session{}
-	if b, err := os.ReadFile(filepath.Join(appDir, "sessions.json")); err == nil {
-		json.Unmarshal(b, &m)
+	p := filepath.Join(appDir, "sessions.json")
+	if b, err := os.ReadFile(p); err == nil {
+		if err := json.Unmarshal(b, &m); err != nil && len(b) > 0 {
+			// beschädigt (z. B. Stromausfall): beiseitelegen statt beim nächsten Speichern
+			// still zu überschreiben (ab 0.9.26)
+			bak := p + ".defekt"
+			if _, e := os.Stat(bak); e != nil {
+				os.WriteFile(bak, b, 0o600)
+			}
+			logf("sessions.json beschädigt (%v) – Kopie in %s", err, filepath.Base(bak))
+		}
 	}
 	return m
 }

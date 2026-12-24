@@ -227,6 +227,21 @@ func (r *Receiver) observeOnce() {
 		ev := parseVerlauf(buf.Bytes())
 		r.mu.Lock()
 		old := len(r.events)
+		// Rechnerwechsel bei Ralph (Verlauf neu nummeriert) oder erste Runde nach dem Start:
+		// in derselben Sperre wie das Ersetzen kennzeichnen – sonst sah die Oberfläche die neuen
+		// Nummern mit altem verlauf_gen und meldete alles als neu (ab 0.9.26)
+		var maxNew int64
+		for _, e := range ev {
+			maxNew = max(maxNew, e.ID)
+		}
+		if r.evRechner == "" || (info.Rechner != "" && r.evRechner != info.Rechner) || maxNew < r.nextID {
+			r.evGen++
+		}
+		if info.Rechner != "" {
+			r.evRechner = info.Rechner
+		} else if r.evRechner == "" {
+			r.evRechner = "?"
+		}
 		r.events = ev
 		r.nextID = 0
 		for _, e := range ev {
@@ -289,6 +304,9 @@ func (r *Receiver) observeOnce() {
 					s.Meld = nil // nichts mehr zu melden
 				}
 				s.Helper, s.Recorder = st.Helper, st.Recorder
+				if st.Leistung != nil { // Tempo und Rückstand frisch vom Helfer, nicht aus Ralphs älterem Stand
+					s.Leistung = st.Leistung
+				}
 				if st.TotalFiles > 0 {
 					s.TotalFiles = st.TotalFiles
 				}
@@ -297,8 +315,15 @@ func (r *Receiver) observeOnce() {
 					s.FirstFile, s.LastFile = st.FirstFile, st.LastFile
 				}
 			}
+			// gerade gesicherte Dateien liegen bis zur nächsten Runde noch in der Cloud und
+			// stecken dann in beiden Summanden: „✓ fertig“ erst, wenn der Helfer selbst „done“
+			// meldet (ab 0.9.26)
+			ralphUp := s.Uploaded
 			if up := s.Secured + inCloud; up > s.Uploaded {
 				s.Uploaded = up
+			}
+			if s.TotalFiles > 0 && s.Uploaded >= s.TotalFiles && ralphUp < s.TotalFiles && s.HelperPhase != "done" {
+				s.Uploaded = max(s.TotalFiles-1, 0)
 			}
 			if s.TotalFiles > 0 && s.Uploaded > s.TotalFiles {
 				s.Uploaded = s.TotalFiles
@@ -306,9 +331,6 @@ func (r *Receiver) observeOnce() {
 		}
 	}
 	r.mu.Lock()
-	if r.ralph != nil && info.Rechner != "" && r.ralph.Rechner != "" && r.ralph.Rechner != info.Rechner {
-		r.evGen++ // anderer Rechner: Verlauf neu nummeriert – nicht als neue Ereignisse melden
-	}
 	r.sessions = sess
 	r.disk = info.Disks
 	r.busy = ""

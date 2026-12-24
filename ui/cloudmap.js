@@ -182,7 +182,7 @@ function start(cv, opts){
   // ---- Daten von außen ----
   // k: Antwort von /api/cloudmap
   // Tempo für die Animation: bis ~2 MB/s wie bisher, darüber stark gedämpft (12 MB/s ≈ 4,5)
-  let cntAt=0;
+  let cntAt=0, lastZ="";
   function upEff(mb){ return mb<=2 ? mb : 2+1.4*Math.log2(1+(mb-2)/4); }
   function update(k){
     if(!k) return;
@@ -191,9 +191,12 @@ function start(cv, opts){
     if (k.quota>0) quota=k.quota;
     const seen=new Set();
     // neue Cloud-Zählung (alle 5 min)? Dann ALLE Stationen übernehmen (der Download-Abzug wird
-    // anteilig geschätzt und muss korrigiert werden); dazwischen weiter hochrechnen. Hängt die
-    // Zählung, spätestens nach 7 min zurück auf den Zählwert (22.12.)
-    const now=Date.now(), fresh=(k.stationen||[]).some(x=>{ const c0=String(x.station||""); if(!c0) return false; const s0=stByCode(c0); return !s0 || s0.cnt!==(x.bytes||0); }) || now-cntAt>7*60e3;
+    // anteilig geschätzt und muss korrigiert werden); dazwischen weiter hochrechnen.
+    // Neue Zählung erkennbar am Zeitstempel (ab 0.9.26): solange er gleich bleibt, wird nicht
+    // auf den alten Wert zurückgesetzt (vorher alle 7 min – Sägezahn). Ältere Empfänger: wie bisher.
+    const now=Date.now(), fresh=k.zaehlung ? k.zaehlung!==lastZ
+      : ((k.stationen||[]).some(x=>{ const c0=String(x.station||""); if(!c0) return false; const s0=stByCode(c0); return !s0 || s0.cnt!==(x.bytes||0); }) || now-cntAt>7*60e3);
+    if (k.zaehlung) lastZ=k.zaehlung;
     if (fresh) cntAt=now;
     for(const x of (k.stationen||[])){ const c=String(x.station||""); if(!c) continue; seen.add(c);
       const s=stByCode(c)||extraStation(c); s.unk = x.hoch_mb_s>0 && x.hoch_mb_s<0.002;   // alter Sender: lädt, Tempo unbekannt (Merkwert 0,001)
@@ -210,7 +213,7 @@ function start(cv, opts){
     for(const s of ST) if(!seen.has(s.c)){ s.up=0; s.unk=false; s.tgt=0; s.cnt=0; }
     if (k.ort && k.ort.name) RECV.ort=k.ort.name;
     RECV.on=!!k.laedt; RECV.mb=k.laden_mb_s>0?Math.min(k.laden_mb_s,200):0; RECV.known=RECV.mb>0;
-    if(RECV.on && !RECV.mb) RECV.mbAnim=2; else RECV.mbAnim=RECV.mb;
+    if(RECV.on && !RECV.mb) RECV.mbAnim=2; else RECV.mbAnim=upEff(RECV.mb); // gedämpft wie beim Upload (ab 0.9.26)
     if(!started){ started=true; M=mix(); }
   }
   let started=DEMOMODE;
@@ -304,7 +307,7 @@ function start(cv, opts){
         const d=DP.splice(bi,1)[0];
         // der Punkt leuchtet an seiner Stelle kurz auf und zieht sich dann zum Strahl (pre: 0 → 1)
         const fr0=(bp[2]+1)/2, r0=(0.7+fr0*2.0)*d.sz;
-        FL.push({k:"down", dx:(bp[0]-c0[0])/rs, dy:(bp[1]-c0[1])/rs, t:0, pre:0, r0, fr0, th, bo:0, v:SPEED*(0.10+RECV.mbAnim*0.05)*(0.65+rnd()*0.7), h:d.h, mb:RECV.mbAnim}); } }
+        FL.push({k:"down", dx:(bp[0]-c0[0])/rs, dy:(bp[1]-c0[1])/rs, t:0, pre:0, r0, fr0, th, bo:0, v:SPEED*(0.10+Math.min(RECV.mbAnim,3)*0.05)*(0.65+rnd()*0.7), h:d.h, mb:RECV.mbAnim}); } }
     for(const s of ST){ if(s.nopos||!s.on||!s.up||!s.th) continue; const p0=posOf(s); ctx.globalAlpha=GA*oth(s);
       for(const th of s.th){ th.ang+=dt*th.sp*0.1;
         const k=defm(-th.ang), c=[c0[0]+Math.cos(th.ang)*rs*th.rr*k, c0[1]+Math.sin(th.ang)*rs*th.rr*k], a=[p0[0],p0[1]];
@@ -523,7 +526,7 @@ function start(cv, opts){
       setUp(c, on){ const s=stByCode(c); if(!s) return;
         if (on){ s.on=true; if(!s.up) s.up=Math.round((0.6+Math.random()*3.4)*10)/10; if(!s.gb) s.gb=1.5; }
         else s.on=false; },   // Tempo bleibt erhalten (wie in der alten Vorschau)
-      setDown(mb){ RECV.mb=RECV.mbAnim=Math.max(0,+mb||0); RECV.on=RECV.mb>0; RECV.known=true; },
+      setDown(mb){ RECV.mb=Math.max(0,+mb||0); RECV.mbAnim=upEff(RECV.mb); RECV.on=RECV.mb>0; RECV.known=true; },
     } : undefined,
     step: dt=>frame(dt),             // nur Test: ein Bild mit fester Zeit
     level: l=>{ if(l===undefined) return Q.lvl; setLevel(l); },

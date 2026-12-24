@@ -7,7 +7,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 	"unsafe"
 )
@@ -24,13 +26,35 @@ const (
 	esSystemRequired = 0x00000001
 )
 
-// keepAwake verhindert den Energiesparmodus, solange konvertiert wird.
+// keepAwake verhindert den Energiesparmodus, solange konvertiert wird. SetThreadExecutionState
+// gilt je Betriebssystem-Thread – „an“ und „aus“ laufen deshalb auf einem festen Thread (sonst
+// blieb der Rechner nach der ersten Umwandlung bis zum Beenden wach; ab 0.9.26). Mehrere
+// gleichzeitige Wünsche werden gezählt.
+var (
+	awakeOnce sync.Once
+	awakeCh   = make(chan bool, 16)
+)
+
 func keepAwake(on bool) {
-	flags := uintptr(esContinuous)
-	if on {
-		flags |= esSystemRequired
-	}
-	procSetThreadExecutionState.Call(flags)
+	awakeOnce.Do(func() {
+		go func() {
+			runtime.LockOSThread()
+			n := 0
+			for v := range awakeCh {
+				if v {
+					n++
+				} else if n > 0 {
+					n--
+				}
+				flags := uintptr(esContinuous)
+				if n > 0 {
+					flags |= esSystemRequired
+				}
+				procSetThreadExecutionState.Call(flags)
+			}
+		}()
+	})
+	awakeCh <- on
 }
 
 func freeSpace(path string) (uint64, bool) {

@@ -53,6 +53,13 @@ var (
 
 // pushSmall lädt eine kleine Protokolldatei hoch, wenn sie sich geändert hat.
 func pushSmall(ctx context.Context, rm Remote, sessionDir, name, file string) error {
+	if file == "status.json" {
+		// alle Status-PUTs einer Übertragung nacheinander und den Stand erst in der Sperre lesen:
+		// ein älteres „convert“ kann so kein späteres „done“ überschreiben (ab 0.9.26)
+		mu := statusPushLock(name)
+		mu.Lock()
+		defer mu.Unlock()
+	}
 	p := filepath.Join(sessionDir, filepath.FromSlash(file))
 	fi, err := os.Stat(p)
 	if err != nil {
@@ -95,17 +102,47 @@ func pushStatus(sessionDir, trDir, station string, force bool) {
 	statusRunning.Add(1)
 	go func() {
 		defer statusRunning.Add(-1)
-		rm, err := openRemote(accessFor(station))
-		if err != nil {
-			return
+		// Reihenfolge der PUTs sichert pushSmall (Sperre je Übertragung, ab 0.9.26)
+		tries := 1
+		if force {
+			tries = 6 // Endstand: ohne ihn gibt es keine Quittung – mit Pausen wiederholen
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-		defer cancel()
-		pushSmall(ctx, rm, sessionDir, name, "status.json")
-		if force { // Ende/Halt: Schlusszeile des Leistungsverlaufs mitschicken (Unverändertes wird übersprungen)
-			pushSmall(ctx, rm, sessionDir, name, "leistung.jsonl")
+		for i := 0; i < tries; i++ {
+			if i > 0 {
+				time.Sleep(time.Duration(10*i) * time.Second)
+			}
+			rm, err := openRemote(accessFor(station))
+			if err != nil {
+				continue
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			err = pushSmall(ctx, rm, sessionDir, name, "status.json")
+			if force { // Ende/Halt: Schlusszeile des Leistungsverlaufs mitschicken (Unverändertes wird übersprungen)
+				pushSmall(ctx, rm, sessionDir, name, "leistung.jsonl")
+			}
+			cancel()
+			if err == nil {
+				return
+			}
+			logf("Status an die Cloud: %v", err)
 		}
 	}()
+}
+
+var (
+	statusLocksMu sync.Mutex
+	statusLocks   = map[string]*sync.Mutex{}
+)
+
+func statusPushLock(name string) *sync.Mutex {
+	statusLocksMu.Lock()
+	defer statusLocksMu.Unlock()
+	m := statusLocks[name]
+	if m == nil {
+		m = &sync.Mutex{}
+		statusLocks[name] = m
+	}
+	return m
 }
 
 // upload überträgt alles Fertige der Sitzung. final = nach der Umwandlung (dann auch
@@ -186,6 +223,9 @@ func (j *Job) upload(ctx context.Context, sessionDir string, final bool) error {
 	ledger, err := os.OpenFile(uploadedPath(sessionDir), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
 		return err
+	}
+	if b, err := os.ReadFile(uploadedPath(sessionDir)); err == nil && len(b) > 0 && b[len(b)-1] != '\n' {
+		ledger.Write([]byte{'\n'}) // abgerissene letzte Zeile nicht mit der nächsten verkleben (ab 0.9.26)
 	}
 	defer ledger.Close()
 	// Kennung der Übertragung (einmalig, vor allen weiteren Dateien): Nur wenn sie in der Cloud

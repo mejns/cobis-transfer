@@ -27,6 +27,7 @@ type CloudItem struct {
 
 type CloudInfo struct {
 	Zeit   string      `json:"zeit"`
+	Stand  string      `json:"stand,omitempty"` // Zeitpunkt der Zählung (RFC3339, ab 0.9.26)
 	Quota  int64       `json:"quota"`           // 0 = unbekannt
 	Tarif  bool        `json:"tarif,omitempty"` // Quota aus dem Tarif, nicht von der Cloud gemeldet
 	Used   int64       `json:"used"`
@@ -52,7 +53,7 @@ func (r *Receiver) surveyCloud(cfg RecvConfig, force bool) {
 	if err != nil {
 		return
 	}
-	ci := &CloudInfo{Zeit: time.Now().Format("15:04")}
+	ci := &CloudInfo{Zeit: time.Now().Format("15:04"), Stand: time.Now().Format(time.RFC3339)}
 	var sum int64
 	for _, rel := range rels {
 		it := CloudItem{Key: path.Base(rel), Station: strings.SplitN(path.Base(rel), "_", 2)[0]}

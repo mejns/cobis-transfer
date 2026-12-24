@@ -19,7 +19,7 @@ import (
 	"time"
 )
 
-const appVersion = "0.9.25"
+const appVersion = "0.9.26"
 const (
 	portHelper   = 47831
 	portReceiver = 47832
@@ -303,7 +303,8 @@ func main() {
 		mux.HandleFunc("/api/recv/openfolder", func(w http.ResponseWriter, r *http.Request) {
 			var req struct{ Path string }
 			json.NewDecoder(r.Body).Decode(&req)
-			if req.Path != "" {
+			// nur vorhandene Ordner mit vollem Pfad: explorer/open führen sonst auch Programme aus (ab 0.9.26)
+			if fi, err := os.Stat(req.Path); req.Path != "" && filepath.IsAbs(req.Path) && err == nil && fi.IsDir() {
 				openFolder(req.Path)
 			}
 			okJSON(w, nil)

@@ -132,6 +132,10 @@ func (r *Receiver) copyAcross(src, dst *archLine, key, flac string, e ledgerEntr
 	from, to := src.abs(e.rel), dst.abs(e.rel)
 	fi, err := os.Stat(from)
 	if err != nil {
+		if !src.still() { // Quellplatte abgezogen: einmal melden, nicht je Datei (ab 0.9.26)
+			r.lost(src)
+			return copyStop
+		}
 		r.warnOnce("quelle|"+key+"|"+flac+"|"+src.name(), fmt.Sprintf("Abgleich: %s fehlt auf %s (laut deren Liste vorhanden) – nicht kopiert", e.rel, src.name()))
 		return copySkip
 	}
@@ -156,6 +160,14 @@ func (r *Receiver) copyAcross(src, dst *archLine, key, flac string, e ledgerEntr
 		return copyStop
 	}
 	if err := copyVerified(from, to, e.sha); err != nil {
+		if !src.still() {
+			r.lost(src)
+			return copyStop
+		}
+		if !dst.still() {
+			r.lost(dst)
+			return copyStop
+		}
 		if err == errSourceBad {
 			r.warnOnce("defekt|"+key+"|"+flac, fmt.Sprintf("Abgleich: %s auf %s passt nicht zu seiner Prüfsumme – nicht kopiert, bitte prüfen", e.rel, src.name()))
 		} else {
@@ -249,6 +261,9 @@ func (r *Receiver) sampleCheck(l *archLine, n int) {
 	for _, it := range all[:min(n, len(all))] {
 		p := l.abs(it.e.rel)
 		if _, err := os.Stat(p); err != nil || !sumMatches(p, it.e.sha) {
+			if !l.still() { // Platte während der Stichprobe abgezogen: kein Dateischaden
+				return
+			}
 			bad++
 			// genaue Diagnose (ab 0.9.24): fehlt / leer / anderer Inhalt, und ob der Ton selbst
 			// noch heil ist – unterscheidet echten Schaden von einer falsch gespeicherten Prüfsumme
