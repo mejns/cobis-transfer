@@ -735,10 +735,15 @@ function renderTiles(sessions, evs){
           : `<span class="ft" style="display:block;margin-top:2px">Wartung unbekannt ${ed}</span>`;
     return `<div title="${esc(n)}"><span class="code" style="${stStyle(c)}">${esc(c)}</span>${esc(n)}${wt}</div>`; }).join("");
 }
+let evSig = "";
 function renderEvents(evs, sessions){
+  // Nur neu aufbauen, wenn sich etwas geändert hat (ab 0.9.27): bei 1.000 Einträgen stand die Seite
+  // sonst alle 3 s knapp 0,1 s still und die Cloud-Animation ruckelte. Der Tag zählt mit („Heute“).
+  const sig = new Date().toDateString() + JSON.stringify([evs, sessions.map(s => [s.key, s.station_name, s.erste_aufnahme, s.letzte_aufnahme, s.dateien_gesamt])]);
+  if (sig === evSig) return;
   const sk = Object.fromEntries(sessions.map(s=>[s.key,s]));
   const list = evs.filter(e => evStation(e)).map((e,i) => [evIso(e)||"", i, e]).sort((a,b) => (b[0]>a[0]) - (b[0]<a[0]) || b[1]-a[1]).map(x => x[2]);
-  if (!list.length) { $("events").innerHTML = '<div class="muted">Noch keine Daten von Stationen.</div>'; return; }
+  if (!list.length) { $("events").innerHTML = '<div class="muted">Noch keine Daten von Stationen.</div>'; evSig = sig; return; }
   let h = "", lastDay = "";
   const today = new Date().toDateString(), yest = new Date(Date.now()-864e5).toDateString();
   list.forEach(e => {
@@ -751,7 +756,7 @@ function renderEvents(evs, sessions){
     const det = (von||bis ? `Aufnahmen ${esc(von||"?")} – ${esc(bis||"?")}` : "") + (n ? `${von||bis?" · ":""}${nf(n)} Dateien` : "");
     h += `<div class="ev2 ${esc(e.art)}"><span class="t">${isNaN(d)? "" : hm(iso)}</span><div><span class="kz" style="${stStyle(code)}">${esc(code)}</span><b>${esc(name)}</b> · <span class="w2">${esc(evWas(e))}</span>${det? `<div class="d">${det}</div>`:""}</div></div>`;
   });
-  $("events").innerHTML = h;
+  $("events").innerHTML = h; evSig = sig;
 }
 // Verlauf-Spalte: Breite ziehen und merken
 (function(){

@@ -7,6 +7,7 @@
 //   • Farbtexte zwischengespeichert, Deckkraft über globalAlpha.
 //   • Pause, wenn die Ansicht nicht sichtbar ist; Abstufung nur bei dauerhaft langsamer Bildrate
 //     (erst Auflösung, dann 30 Bilder/s).
+//   • Punkte der Kugel gesammelt über WebGL (ab 0.9.27): ein Zeichenaufruf statt bis zu 3.000.
 // Läuft ohne Internet; Daten kommen von /api/cloudmap.
 (function(){
 "use strict";
@@ -143,6 +144,25 @@ function start(cv, opts){
     g.fillStyle=gr; g.fillRect(0,0,64,64); SPR.set(h,c); return c; }
   const HSL=new Map();   // Farbtexte zwischenspeichern (Deckkraft kommt über globalAlpha)
   const hsl=(h,l)=>{ const k=h*1000+l; let s=HSL.get(k); if(!s){ s=`hsl(${h},100%,${l}%)`; HSL.set(k,s); } return s; };
+  // Punkte der Kugel gesammelt über WebGL zeichnen (ab 0.9.27) – sieht gleich aus, kostet bei voller
+  // Cloud nur einen Bruchteil. Ohne WebGL (oder nur per Software) werden sie wie bisher einzeln gezeichnet.
+  const mkPG=()=>{ try{
+    const c=document.createElement("canvas"), gl=c.getContext("webgl",{alpha:true,premultipliedAlpha:true,antialias:false,depth:false,stencil:false,failIfMajorPerformanceCaveat:true});
+    if(!gl) return null;
+    const sh=(t,s)=>{ const o=gl.createShader(t); gl.shaderSource(o,s); gl.compileShader(o); return o; };
+    const p=gl.createProgram();
+    gl.attachShader(p,sh(gl.VERTEX_SHADER,"attribute vec4 a;attribute vec3 b;uniform vec2 s;varying vec4 c;varying float r;void main(){r=a.z;c=vec4(b*a.w,a.w);gl_Position=vec4(a.x/s.x*2.-1.,1.-a.y/s.y*2.,0.,1.);gl_PointSize=ceil(a.z*2.)+3.;}"));
+    gl.attachShader(p,sh(gl.FRAGMENT_SHADER,"precision mediump float;varying vec4 c;varying float r;void main(){float n=ceil(r*2.)+3.;float d=length((gl_PointCoord-.5)*n);gl_FragColor=c*clamp(r+.5-d,0.,1.);}"));
+    gl.linkProgram(p); if(!gl.getProgramParameter(p,gl.LINK_STATUS)) return null;
+    gl.useProgram(p); gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
+    const la=gl.getAttribLocation(p,"a"), lb=gl.getAttribLocation(p,"b"); gl.enableVertexAttribArray(la); gl.enableVertexAttribArray(lb);
+    gl.vertexAttribPointer(la,4,gl.FLOAT,false,28,0); gl.vertexAttribPointer(lb,3,gl.FLOAT,false,28,16);
+    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE,gl.ONE);   // Punkte addieren sich wie bei „lighter“
+    return {c,gl,us:gl.getUniformLocation(p,"s"),a:new Float32Array(7*4096),n:0};
+  }catch(e){ return null; } };
+  let PG=mkPG(), pgLost=0;
+  const RGB=new Map();   // hsl(h,100%,l%) als Rot/Grün/Blau 0…1
+  function rgb(h,l){ const k=h*1000+l; let v=RGB.get(k); if(!v){ const L=l/100, A=Math.min(L,1-L), f=n=>{ const q=(n+h/30)%12; return L-A*Math.max(-1,Math.min(q-3,9-q,1)); }; v=[f(0),f(8),f(4)]; RGB.set(k,v); } return v; }
   const FL=[];
   // ausgehende Daten zur CoBiS-Datenbank ruhiger (11.12. mit Jonas); etwas weniger Pakete, damit es
   // bei langsameren Paketen nicht dichter wird. Eingehende behalten ihr Tempo.
@@ -397,6 +417,11 @@ function start(cv, opts){
         if (have>want*1.08+3){ let n=Math.min(6,Math.ceil((have-want)*dt*2)); for(let k=0;k<60&&n>0;k++){ const d=DP[Math.floor(rnd()*DP.length)]; if(d.h===h&&!d.die){ d.die=1; n--; } } }   // zufällig, nicht die ältesten
         else if (have<want*0.92-3){ const n=Math.min(6,Math.ceil((want-have)*dt*2)); for(let k=0;k<n;k++){ const d=rndDP(h); d.fin=0; DP.push(d); } } }
       const hs=new Set(M.map(m=>m[0])); for(const d of DP) if(!hs.has(d.h) && !d.die) d.die=1; }
+    // Ausschnitt um die Kugel in Gerätepixeln (Punkte bleiben innerhalb von etwa 1,1 × Halbmesser)
+    // Grafiktreiber neu gestartet: nach 5 s neu versuchen, höchstens dreimal, bis dahin der alte Weg. Unter 800 Punkten lohnt es nicht.
+    if(PG && PG.gl.isContextLost()){ if(!PG.lostT) PG.lostT=T; else if(T-PG.lostT>5 && pgLost<3){ pgLost++; PG=mkPG(); } }
+    const glp=!!PG && DP.length>800 && !PG.gl.isContextLost(), gx=Math.floor((c0[0]-rs*1.25-14)*DPR), gy=Math.floor((c0[1]-rs*1.25-14)*DPR), gs=Math.ceil((rs*2.5+28)*DPR);
+    if(glp){ PG.n=0; if(PG.a.length<(DP.length*2+16)*7) PG.a=new Float32Array((DP.length*2+1024)*7); }
     for(let i=DP.length-1;i>=0;i--){ const d=DP[i];
       if (d.die){ d.die-=dt*0.6; if(d.die<=0){ DP.splice(i,1); continue; } }
       if (d.fin!==undefined && d.fin<1) d.fin=Math.min(1,d.fin+dt*0.7);
@@ -420,11 +445,15 @@ function start(cv, opts){
       d.sx=x; d.sy=y; d.sf=fr;
       const fade=(d.fin===undefined?1:d.fin)*(d.die||1);
       const po=d.post ? d.post*d.post : 0;   // gerade angekommen: groß und hell, klingt zum normalen Punkt ab
-      ctx.globalAlpha=Math.min(1,(0.08+0.38*fr*fr)*fade*(1+0.4*HOV)+near*0.05+0.6*po);
-      ctx.fillStyle=hsl(d.h,Math.round(42+fr*18+HOV*9+near*4+po*14));
-      ctx.beginPath(); ctx.arc(x,y,(0.7+fr*2.0)*d.sz*(1+near*0.1)*(1+0.7*po),0,6.283); ctx.fill();
+      const al=Math.min(1,(0.08+0.38*fr*fr)*fade*(1+0.4*HOV)+near*0.05+0.6*po), li=Math.round(42+fr*18+HOV*9+near*4+po*14), rr=(0.7+fr*2.0)*d.sz*(1+near*0.1)*(1+0.7*po);
+      if(glp){ const q=rgb(d.h,li), A=PG.a; let o=PG.n++*7; A[o++]=x*DPR-gx; A[o++]=y*DPR-gy; A[o++]=rr*DPR; A[o++]=al; A[o++]=q[0]; A[o++]=q[1]; A[o]=q[2]; }
+      else { ctx.globalAlpha=al; ctx.fillStyle=hsl(d.h,li); ctx.beginPath(); ctx.arc(x,y,rr,0,6.283); ctx.fill(); }
       if (po>0.02){ ctx.globalAlpha=0.35*po; ctx.drawImage(sprite(d.h), x-9*po-3, y-9*po-3, 18*po+6, 18*po+6); }
     }
+    if(glp && PG.n){ const {c,gl}=PG; if(c.width!==gs) c.width=c.height=gs;
+      gl.viewport(0,0,gs,gs); gl.uniform2f(PG.us,gs,gs); gl.clearColor(0,0,0,0); gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.bufferData(gl.ARRAY_BUFFER,PG.a.subarray(0,PG.n*7),gl.DYNAMIC_DRAW); gl.drawArrays(gl.POINTS,0,PG.n);
+      ctx.globalAlpha=1; ctx.drawImage(c,gx/DPR,gy/DPR,gs/DPR,gs/DPR); }
     ctx.globalAlpha=1;
     ctx.lineWidth=0.6;
     for(let i=0;i<DP.length;i+=3){ const d=DP[i]; if(d.sx===undefined) continue;
@@ -531,7 +560,8 @@ function start(cv, opts){
     step: dt=>frame(dt),             // nur Test: ein Bild mit fester Zeit
     level: l=>{ if(l===undefined) return Q.lvl; setLevel(l); },
     stop(){ running=false; if(raf) cancelAnimationFrame(raf); if(ro) ro.disconnect(); if(io) io.disconnect();
-      cv.removeEventListener("mousemove",onMove); cv.removeEventListener("mouseleave",onLeave); },
+      cv.removeEventListener("mousemove",onMove); cv.removeEventListener("mouseleave",onLeave);
+      if(PG){ const x=PG.gl.getExtension("WEBGL_lose_context"); if(x) x.loseContext(); PG=null; } },
   };
 }
 window.CoBiSKarte = {start, STATIONS};
